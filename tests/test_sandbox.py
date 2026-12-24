@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from pdf_sanitizer import sandbox
@@ -304,6 +305,29 @@ class CompromisedRendererTest(unittest.TestCase):
         with mock.patch.object(sandbox, "rebuild_argv", fake), self.assertRaises(sandbox.SanitizeError) as caught:
             sandbox.sanitize(self.book, io.BytesIO(), "pdf", timeout=120)
         self.assertIn("ran out of memory", str(caught.exception))
+
+
+class ImageAgeTest(unittest.TestCase):
+    def age(self, output):
+        with mock.patch.object(sandbox.subprocess, "run", return_value=mock.Mock(stdout=output)):
+            return sandbox.image_age_days("any")
+
+    def test_age_is_read_from_docker(self):
+        built = datetime.now(timezone.utc) - timedelta(days=45, hours=1)
+        self.assertEqual(self.age(built.strftime("%Y-%m-%dT%H:%M:%S.123456789Z\n")), 45)
+
+    def test_unknown_age_is_none(self):
+        self.assertIsNone(self.age(""))
+
+
+@unittest.skipUnless(READY, SKIP_REASON)
+class ImageContentTest(unittest.TestCase):
+    def test_only_the_needed_packages_are_installed(self):
+        info = probe(
+            "import json; from importlib.metadata import distributions\n"
+            "print(json.dumps(sorted(d.metadata['Name'].lower() for d in distributions())))"
+        )
+        self.assertEqual(info, ["pip", "pymupdf"])
 
 
 class LanguageTest(unittest.TestCase):

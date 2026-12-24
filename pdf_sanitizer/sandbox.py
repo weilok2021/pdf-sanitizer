@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import protocol
@@ -25,6 +26,7 @@ IMAGE_REPO = "pdf-sanitizer-sandbox"
 # The image tag is a hash of these files, so a code change forces a rebuild.
 IMAGE_FILES = (
     "container/Dockerfile",
+    "container/requirements.txt",
     "container/render.py",
     "container/rebuild.py",
     "pdf_sanitizer/protocol.py",
@@ -65,9 +67,26 @@ def image_exists(tag):
     return result.returncode == 0
 
 
+def image_age_days(tag):
+    """How many days ago the image was built, or None if that cannot be read."""
+    result = subprocess.run(
+        ["docker", "image", "inspect", tag, "--format", "{{.Created}}"], capture_output=True, text=True
+    )
+    try:
+        # Only the part up to the seconds: Python 3.10 cannot read nanoseconds.
+        created = datetime.strptime(result.stdout.strip()[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    return (datetime.now(timezone.utc) - created.replace(tzinfo=timezone.utc)).days
+
+
 def build_image(tag):
-    """Build the sandbox image. This is the only step that uses the network."""
-    command = ["docker", "build", "-t", tag, "-f", str(ROOT / "container" / "Dockerfile"), str(ROOT)]
+    """Build the sandbox image. This is the only step that uses the network.
+
+    --no-cache: Docker would otherwise reuse old downloads, and running setup
+    again would bring no security updates.
+    """
+    command = ["docker", "build", "--no-cache", "-t", tag, "-f", str(ROOT / "container" / "Dockerfile"), str(ROOT)]
     return subprocess.run(command).returncode == 0
 
 

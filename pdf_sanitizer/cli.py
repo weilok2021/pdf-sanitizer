@@ -21,6 +21,7 @@ from . import filetype, sandbox, windows
 from .text import safe
 
 MAX_INPUT = 1024 * 1024 * 1024  # 1 GiB, the same limit as the sandbox
+IMAGE_MAX_AGE = 30  # days before the user is asked to fetch security updates
 STOP_SIGNALS = (signal.SIGHUP, signal.SIGTERM)
 
 USAGE = """\
@@ -248,6 +249,10 @@ def cmd_sanitize(argv):
         _say("The sandbox is not built yet, or the code changed since it was built.")
         _say("Run: pdf-sanitizer setup")
         return 1
+
+    age = sandbox.image_age_days(sandbox.image_tag())
+    if age is not None and age > IMAGE_MAX_AGE:
+        _say(f"The sandbox is {age} days old. To get security updates, run: pdf-sanitizer setup\n")
 
     sandbox.remove_leftovers()
     results = []
