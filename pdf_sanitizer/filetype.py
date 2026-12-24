@@ -5,6 +5,7 @@ common trick: a program or shortcut dressed up as a document. It never opens
 the document itself. Only the sandbox does that.
 """
 
+import io
 import os
 import zipfile
 from dataclasses import dataclass, field
@@ -45,6 +46,10 @@ BIDI_CONTROLS = {
 }
 
 HEAD_SIZE = 64 * 1024  # enough to reach an ISO 9660 signature at 0x8001
+
+# The list of files inside a ZIP, in bytes. A real ebook needs far less than
+# this. The list is read here on the host, outside the sandbox's memory limit.
+MAX_ZIP_LIST = 4 * 1024 * 1024
 
 
 @dataclass
@@ -139,9 +144,29 @@ def _looks_like_markup(head, tag):
     return tag in text
 
 
+class _ZipListTooBig(Exception):
+    pass
+
+
+class _CappedFile(io.BufferedReader):
+    """A file that refuses one huge read.
+
+    zipfile loads the whole list of files in one read, then builds an object
+    for every entry. A crafted 20 MB ZIP took over 200 MB of memory that way.
+    """
+
+    def read(self, size=-1):
+        if size is None or size < 0 or size > MAX_ZIP_LIST:
+            size = MAX_ZIP_LIST + 1
+        data = super().read(size)
+        if len(data) > MAX_ZIP_LIST:
+            raise _ZipListTooBig
+        return data
+
+
 def _inspect_zip(path, warnings):
     try:
-        with zipfile.ZipFile(path) as zf:
+        with _CappedFile(io.FileIO(path)) as f, zipfile.ZipFile(f) as zf:
             infos = [i for i in zf.infolist() if not i.is_dir()]
             names = [i.filename for i in infos]
             risky = [n for n in names if _ending(n) in RISKY_ENDINGS]
@@ -170,6 +195,8 @@ def _inspect_zip(path, warnings):
                 f"It is an archive, not a document. It contains: {shown}.",
                 warnings,
             )
+    except _ZipListTooBig:
+        return _reject("ZIP archive with a huge list of files", "No real document needs a list this long. Delete it.", warnings)
     except (zipfile.BadZipFile, OSError, ValueError, RuntimeError, NotImplementedError):
         return _reject("broken ZIP archive", "It looks like a ZIP file but cannot be read.", warnings)
 
