@@ -35,6 +35,8 @@ PIDS = "128"
 OCR_LANGUAGES = ("eng",)
 # A container killed with SIGKILL exits with 137. Docker's memory limit does that.
 KILLED = 137
+# Marks each container with the process that started it, as "<pid namespace>-<pid>".
+OWNER_LABEL = "pdf-sanitizer.owner"
 CHUNK = 1024 * 1024
 STDERR_CAP = 64 * 1024
 
@@ -81,6 +83,45 @@ def remove_old_images(current):
     return old
 
 
+def _pid_namespace():
+    """Tells this WSL distro's process ids apart from another's: they share one Docker."""
+    try:
+        return os.stat("/proc/self/ns/pid").st_ino
+    except OSError:
+        return 0  # macOS
+
+
+def _is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass  # it runs, but belongs to another user
+    return True
+
+
+def remove_leftovers():
+    """Remove containers whose pdf-sanitizer is gone, for example after a crash.
+
+    Return how many. Containers of a run that is still going stay.
+    """
+    listing = subprocess.run(
+        ["docker", "ps", "-a", "--filter", f"label={OWNER_LABEL}",
+         "--format", '{{.ID}} {{.Label "' + OWNER_LABEL + '"}}'],
+        capture_output=True, text=True,
+    )
+    left = []
+    for line in listing.stdout.splitlines():
+        container, _, owner = line.partition(" ")
+        namespace, _, pid = owner.partition("-")
+        if namespace == str(_pid_namespace()) and pid.isdecimal() and not _is_running(int(pid)):
+            left.append(container)
+    if left:
+        subprocess.run(["docker", "rm", "-f", *left], capture_output=True, timeout=60)
+    return len(left)
+
+
 def sandbox_command(name, tag, argv):
     """The docker run command for one locked-down stage."""
     return [
@@ -88,6 +129,7 @@ def sandbox_command(name, tag, argv):
         "--rm", "-i",
         "--pull", "never",  # never fetch an image with this name from the internet
         "--name", name,
+        "--label", f"{OWNER_LABEL}={_pid_namespace()}-{os.getpid()}",
         "--network", "none",
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
@@ -115,6 +157,8 @@ class Stage:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
+        self._kill_lock = threading.Lock()
+        self._killed = False
         self._stderr = bytearray()
         self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self._stderr_thread.start()
@@ -129,19 +173,32 @@ class Stage:
         self._stderr_thread.join(timeout=5)
         return safe_log(bytes(self._stderr))
 
+    def ended(self):
+        """True when the container has ended by itself.
+
+        A negative code means that the docker client was killed. Its container
+        may still run.
+        """
+        code = self.proc.poll()
+        return code is not None and code >= 0
+
     def kill(self):
-        """Stop the container.
+        """Stop the container. Safe to call twice, and from two threads.
 
         Kill the docker client first. While the client is stuck handing us
         output that we no longer read, Docker cannot remove the container,
         and `docker rm -f` would wait forever.
         """
-        if self.proc.poll() is None:
-            self.proc.kill()
-        try:
-            subprocess.run(["docker", "rm", "-f", self.name], capture_output=True, timeout=30)
-        except subprocess.TimeoutExpired:
-            pass
+        with self._kill_lock:
+            if self._killed:
+                return
+            if self.proc.poll() is None:
+                self.proc.kill()
+            try:
+                subprocess.run(["docker", "rm", "-f", self.name], capture_output=True, timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+            self._killed = True
 
     def wait(self, timeout=None):
         try:
@@ -152,7 +209,7 @@ class Stage:
 
     def close(self):
         """Stop the stage if it still runs, and release its pipes."""
-        if self.proc.poll() is None:
+        if not self.ended():
             self.kill()
         self.proc.wait()
         self._stderr_thread.join(timeout=5)
@@ -370,7 +427,7 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
     finally:
         watchdog.stop()
         for stage in stages:
-            if stage.proc.poll() is None:
+            if not stage.ended():
                 stage.kill()
         feeder.join(timeout=5)
         sink.join(timeout=5)

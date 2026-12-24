@@ -12,6 +12,7 @@
 import argparse
 import os
 import secrets
+import signal
 import sys
 import time
 from pathlib import Path
@@ -20,6 +21,7 @@ from . import filetype, sandbox, windows
 from .text import safe
 
 MAX_INPUT = 1024 * 1024 * 1024  # 1 GiB, the same limit as the sandbox
+STOP_SIGNALS = (signal.SIGHUP, signal.SIGTERM)
 
 USAGE = """\
 usage:
@@ -221,8 +223,17 @@ def _sanitize_one(path, args, made):
     return True
 
 
+def _stop_like_ctrl_c(*_):
+    """Closing the window (SIGHUP) or `kill` (SIGTERM) cleans up as Ctrl+C does."""
+    for number in STOP_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)  # a second one must not break off the clean-up
+    raise KeyboardInterrupt
+
+
 def cmd_sanitize(argv):
     args = _parse_sanitize(argv)
+    for number in STOP_SIGNALS:
+        signal.signal(number, _stop_like_ctrl_c)
     if args.out_dir and not Path(args.out_dir).is_dir():
         _say(f"The folder {safe(args.out_dir)} does not exist.")
         return 1
@@ -234,6 +245,7 @@ def cmd_sanitize(argv):
         _say("Run: pdf-sanitizer setup")
         return 1
 
+    sandbox.remove_leftovers()
     results = []
     made = set()
     try:
@@ -249,7 +261,10 @@ def cmd_sanitize(argv):
             _say()
     except KeyboardInterrupt:
         # The sandbox and the half-written file are cleaned up on the way out.
-        _say("\nStopped. The file in progress has no safe copy.")
+        try:
+            _say("\nStopped. The file in progress has no safe copy.")
+        except OSError:
+            pass  # the window is gone
         return 130
     done = sum(results)
     _say(f"{done} of {len(results)} sanitized.")
@@ -302,7 +317,7 @@ def cmd_remove_menu():
 def _wait_for_enter():
     try:
         input("\nPress Enter to close this window.")
-    except (EOFError, KeyboardInterrupt):
+    except (EOFError, KeyboardInterrupt, OSError):  # OSError: the window is gone
         pass
 
 

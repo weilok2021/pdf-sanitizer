@@ -1,4 +1,4 @@
-"""Ctrl+C in the middle of a run stops cleanly.
+"""Ctrl+C, a closed window or a crash in the middle of a run leaves nothing behind.
 
 Regression test: Ctrl+C once left the tool hung, a render container running,
 and a half-written .part file. `docker rm -f` waited forever, because the
@@ -34,38 +34,78 @@ def sandbox_containers(pid):
     return [name for name in result.stdout.split() if f"-{pid}-" in name]
 
 
+# Runs the real command line, but with a reader that was taken over and never stops.
+HIJACKED = f"""
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+from pdf_sanitizer import cli, sandbox
+sandbox.render_argv = lambda kind, dpi: ["python", "-I", "-c", "import time; time.sleep(600)"]
+sys.exit(cli.main(sys.argv[1:]))
+"""
+
+
 @unittest.skipUnless(READY, "needs Docker and a built sandbox: run ./pdf-sanitizer setup")
 class InterruptTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.book = os.path.join(self.dir.name, "long.pdf")
+        with open(self.book, "wb") as f:
+            f.write(fixtures.long_pdf(80))
+
+    def start(self, *command):
+        """Start a run and wait until both of its sandboxes are up."""
+        # A terminal signals the whole process group, docker clients included.
+        out_dir = tempfile.mkdtemp(dir=self.dir.name)
+        proc = subprocess.Popen(
+            [sys.executable, "-I", *command, "-o", out_dir, self.book],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        proc.out_dir = out_dir
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(self.remove_containers, proc.pid)
+        deadline = time.monotonic() + 60
+        while len(sandbox_containers(proc.pid)) < 2 and time.monotonic() < deadline:
+            time.sleep(0.5)
+        self.assertEqual(len(sandbox_containers(proc.pid)), 2, "the sandboxes never started")
+        time.sleep(3)  # let pixels pile up in the pipes, as in the real bug
+        return proc
+
+    def remove_containers(self, pid):
+        for name in sandbox_containers(pid):
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+    def check_clean_stop(self, proc, signal_number):
+        os.killpg(proc.pid, signal_number)
+        try:
+            output, _ = proc.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            self.fail("the tool was still running 60 seconds after the signal")
+        self.assertEqual(proc.returncode, 130)
+        self.assertIn(b"Stopped.", output)
+        self.assertNotIn(b"Traceback", output)
+        self.assertEqual(os.listdir(proc.out_dir), [])
+        time.sleep(2)
+        self.assertEqual(sandbox_containers(proc.pid), [])
+
     def test_ctrl_c_stops_cleanly(self):
-        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as out_dir:
-            book = os.path.join(work, "long.pdf")
-            with open(book, "wb") as f:
-                f.write(fixtures.long_pdf(80))
+        self.check_clean_stop(self.start(str(ROOT / "pdf-sanitizer")), signal.SIGINT)
 
-            # A terminal sends Ctrl+C to the whole process group, docker clients included.
-            proc = subprocess.Popen(
-                [sys.executable, "-I", str(ROOT / "pdf-sanitizer"), "-o", out_dir, book],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
-            )
-            deadline = time.monotonic() + 60
-            while len(sandbox_containers(proc.pid)) < 2 and time.monotonic() < deadline:
-                time.sleep(0.5)
-            self.assertEqual(len(sandbox_containers(proc.pid)), 2, "the sandboxes never started")
-            time.sleep(3)  # let pixels pile up in the pipes, as in the real bug
+    def test_closing_the_window_stops_even_a_hijacked_reader(self):
+        # It once left the reader's container running with nothing to stop it.
+        self.check_clean_stop(self.start("-c", HIJACKED), signal.SIGHUP)
 
-            os.killpg(proc.pid, signal.SIGINT)
-            try:
-                output, _ = proc.communicate(timeout=60)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                self.fail("the tool was still running 60 seconds after Ctrl+C")
-
-            self.assertEqual(proc.returncode, 130)
-            self.assertIn(b"Stopped.", output)
-            self.assertNotIn(b"Traceback", output)
-            self.assertEqual(os.listdir(out_dir), [])
-            time.sleep(2)
-            self.assertEqual(sandbox_containers(proc.pid), [])
+    def test_next_run_removes_what_a_crash_left_behind(self):
+        crashed = self.start("-c", HIJACKED)
+        running = self.start("-c", HIJACKED)
+        os.killpg(crashed.pid, signal.SIGKILL)
+        crashed.wait()
+        self.assertNotEqual(sandbox_containers(crashed.pid), [])
+        sandbox.remove_leftovers()
+        self.assertEqual(sandbox_containers(crashed.pid), [])
+        self.assertEqual(len(sandbox_containers(running.pid)), 2, "it stopped a run that was still going")
+        self.check_clean_stop(running, signal.SIGTERM)
 
 
 if __name__ == "__main__":
