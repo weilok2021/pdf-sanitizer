@@ -16,6 +16,7 @@ import multiprocessing
 import os
 import re
 import sys
+import zlib
 from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +25,15 @@ import protocol  # noqa: E402
 import pymupdf  # noqa: E402
 
 MAX_WORKERS = 8
+# Page pixels handed to the workers at one time, in bytes. OCR needs several
+# times a page's own size, so this keeps large pages inside the memory limit.
+# A single page may be larger: it then runs alone.
+MAX_IN_FLIGHT = 192 * 1024 * 1024
+
+# Photo pages are stored as JPEG, which is many times smaller. Text pages stay
+# lossless: JPEG makes them bigger, and blurs the letters.
+JPEG_QUALITY = 90
+JPEG_MIN_GAIN = 3
 
 
 def fail(message):
@@ -48,12 +58,26 @@ def gray_samples(samples):
     return None
 
 
-def use_gray_image(doc, width, height, gray):
-    """Swap the page picture in a one-page OCR PDF for its grey version.
+def page_pixmap(width, height, samples, gray):
+    if gray is not None:
+        return pymupdf.Pixmap(pymupdf.csGRAY, width, height, gray, 0)
+    return pymupdf.Pixmap(pymupdf.csRGB, width, height, samples, 0)
+
+
+def photo_jpeg(pix):
+    """Return the page as JPEG if that is much smaller than lossless, else None."""
+    jpeg = pix.tobytes("jpg", jpg_quality=JPEG_QUALITY)
+    if len(jpeg) * JPEG_MIN_GAIN < len(zlib.compress(pix.samples_mv, 1)):
+        return jpeg
+    return None
+
+
+def use_smaller_image(doc, width, height, gray, jpeg):
+    """Swap the page picture in a one-page OCR PDF for its grey or JPEG version.
 
     OCR must run on the colour picture (MuPDF finds no text in a grey one),
     so this overwrites the picture's data afterwards, in place. If the PDF
-    does not hold exactly the picture expected, it stays in colour.
+    does not hold exactly the picture expected, it stays as it is.
     """
     images = doc[0].get_images()
     if len(images) != 1:
@@ -61,37 +85,36 @@ def use_gray_image(doc, width, height, gray):
     xref, _, img_width, img_height, bits, colorspace = images[0][:6]
     if (img_width, img_height, bits, colorspace) != (width, height, 8, "DeviceRGB"):
         return
-    doc.update_stream(xref, gray, compress=True)
-    doc.xref_set_key(xref, "ColorSpace", "/DeviceGray")
+    if jpeg is not None:
+        doc.update_stream(xref, jpeg, compress=False)
+        doc.xref_set_key(xref, "Filter", "/DCTDecode")
+    else:
+        doc.update_stream(xref, gray, compress=True)
+    doc.xref_set_key(xref, "ColorSpace", "/DeviceRGB" if gray is None else "/DeviceGray")
     doc.xref_set_key(xref, "DecodeParms", "null")
 
 
 def ocr_page(width, height, samples, dpi, language):
     """Runs in a worker process. Return a one-page PDF with OCR text."""
     gray = gray_samples(samples)
+    jpeg = photo_jpeg(page_pixmap(width, height, samples, gray))
     pix = pymupdf.Pixmap(pymupdf.csRGB, width, height, samples, 0)
     pix.set_dpi(dpi, dpi)
     with pymupdf.open("pdf", pix.pdfocr_tobytes(compress=True, language=language)) as doc:
-        if gray is not None:
-            use_gray_image(doc, width, height, gray)
+        if gray is not None or jpeg is not None:
+            use_smaller_image(doc, width, height, gray, jpeg)
         return doc.tobytes()
 
 
 def add_image_page(out, width, height, samples, dpi):
     """Add one page that holds only the picture (no OCR)."""
-    gray = gray_samples(samples)
-    if gray is not None:
-        pix = pymupdf.Pixmap(pymupdf.csGRAY, width, height, gray, 0)
-    else:
-        pix = pymupdf.Pixmap(pymupdf.csRGB, width, height, samples, 0)
+    pix = page_pixmap(width, height, samples, gray_samples(samples))
+    jpeg = photo_jpeg(pix)
     page = out.new_page(width=width * 72 / dpi, height=height * 72 / dpi)
-    page.insert_image(page.rect, pixmap=pix)
-
-
-def read_page(inp):
-    width, height = protocol.read_page_size(inp)
-    samples = protocol.read_exact(inp, protocol.page_bytes(width, height))
-    return width, height, samples
+    if jpeg is not None:
+        page.insert_image(page.rect, stream=jpeg)
+    else:
+        page.insert_image(page.rect, pixmap=pix)
 
 
 def append_pdf(out, one_page):
@@ -103,21 +126,35 @@ def build_with_ocr(inp, out, pages, dpi, language):
     workers = worker_count()
     context = multiprocessing.get_context("forkserver")
     with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
-        pending = deque()
+        pending = deque()  # (page size in bytes, the worker's result), in page order
+        in_flight = 0
+
+        def finish_oldest():
+            nonlocal in_flight
+            size, result = pending.popleft()
+            append_pdf(out, result.result())
+            in_flight -= size
+
         for _ in range(pages):
-            width, height, samples = read_page(inp)
-            pending.append(pool.submit(ocr_page, width, height, samples, dpi, language))
-            # Keep only a few pages in memory at once.
-            while len(pending) > workers + 2:
-                append_pdf(out, pending.popleft().result())
+            width, height = protocol.read_page_size(inp)
+            size = protocol.page_bytes(width, height)
+            # Make room before reading the page, so only a few are in memory at once.
+            while pending and (len(pending) >= workers + 2 or in_flight + size > MAX_IN_FLIGHT):
+                finish_oldest()
+            samples = protocol.read_exact(inp, size)
+            pending.append((size, pool.submit(ocr_page, width, height, samples, dpi, language)))
+            in_flight += size
+            del samples  # the worker has its own copy
         protocol.expect_end(inp)
         while pending:
-            append_pdf(out, pending.popleft().result())
+            finish_oldest()
 
 
 def build_without_ocr(inp, out, pages, dpi):
     for _ in range(pages):
-        add_image_page(out, *read_page(inp), dpi)
+        width, height = protocol.read_page_size(inp)
+        samples = protocol.read_exact(inp, protocol.page_bytes(width, height))
+        add_image_page(out, width, height, samples, dpi)
     protocol.expect_end(inp)
 
 

@@ -65,6 +65,28 @@ def inspect_pdf(data):
     return json.loads(result.stdout)
 
 
+# Runs inside the sandbox image. Makes a PDF of phone photos of a document:
+# unevenly lit paper with camera noise. Each page is 3024 x 4032 pixels and as
+# many points, which is how some apps save photos.
+PHOTO_PDF = r"""
+import os, sys, pymupdf
+width, height = 756, 1008
+small = pymupdf.Pixmap(pymupdf.csRGB, width, height, bytes(
+    value + noise % 12
+    for (y, noise_row) in ((y, os.urandom(width)) for y in range(height))
+    for (x, noise) in enumerate(noise_row)
+    for value in (240 - x * 50 // width, 235 - y * 50 // height, 225 - (x + y) * 50 // (width + height))
+), 0)
+jpeg = pymupdf.Pixmap(small, 3024, 4032, None).tobytes("jpg", jpg_quality=85)
+doc = pymupdf.open()
+for number in range(int(sys.argv[1])):
+    page = doc.new_page(width=3024, height=4032)
+    page.insert_image(page.rect, stream=jpeg)
+    page.insert_text((300, 600), f"PHOTO {number + 1}", fontsize=300)
+sys.stdout.buffer.write(doc.tobytes())
+"""
+
+
 def container_exists(name):
     result = subprocess.run(
         ["docker", "ps", "-a", "-q", "--filter", f"name=^{name}$"], capture_output=True, text=True
@@ -211,6 +233,35 @@ class SanitizeTest(unittest.TestCase):
         path = self.write("risky.pdf", fixtures.risky_pdf())
         outcome = sandbox.sanitize(path, io.BytesIO(), "pdf", ocr=False, timeout=120)
         self.assertEqual((outcome.blank_pages, outcome.reader_notes), ([], []))
+
+    def photo_pdf(self, pages):
+        name = f"pdf-sanitizer-test-{secrets.token_hex(4)}"
+        command = sandbox.sandbox_command(name, TAG, ["python", "-I", "-c", PHOTO_PDF, str(pages)])
+        result = subprocess.run(command, capture_output=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.write("photos.pdf", result.stdout)
+
+    def test_many_large_photos_make_a_small_copy(self):
+        # Stored lossless, these three take 30 MB, and a dozen noisier ones ran out of memory.
+        path = self.photo_pdf(3)
+        _, data = self.sanitize(path, "pdf", ocr=False)
+        self.assertLess(len(data), 3 * 8 * 1024 * 1024)
+        report = inspect_pdf(data)
+        self.assertEqual((report["pages"], report["risky"]), (3, []))
+
+    def test_large_photos_with_ocr_fit_in_memory_and_keep_their_text(self):
+        path = self.photo_pdf(4)
+        pages, data = self.sanitize(path, "pdf")
+        self.assertEqual(pages, 4)
+        self.assertIn(b"/DCTDecode", data)
+        text = inspect_pdf(data)["text"]
+        self.assertTrue("PHOTO 1" in text and "PHOTO 4" in text, text[:300])
+
+    def test_text_pages_stay_lossless(self):
+        path = self.write("risky.pdf", fixtures.risky_pdf())
+        for ocr in (True, False):
+            with self.subTest(ocr=ocr):
+                self.assertNotIn(b"/DCTDecode", self.sanitize(path, "pdf", ocr=ocr)[1])
 
     def test_broken_book_fails_with_a_plain_message(self):
         path = self.write("broken.pdf", b"%PDF-1.7\nthis is not really a pdf\n")
