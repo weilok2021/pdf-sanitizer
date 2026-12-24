@@ -16,6 +16,7 @@ Stream layout. Every number is an unsigned 32-bit big-endian integer.
 This file must use the standard library only. The sandbox image copies it.
 """
 
+import os
 import struct
 
 MAGIC = b"BCP1"
@@ -29,6 +30,17 @@ _SIZE = struct.Struct(">II")
 
 class StreamError(Exception):
     """The pixel stream broke a rule. Treat the whole document as unsafe."""
+
+
+def take_stdout():
+    """Return a private stream to stdout, and send every other print to stderr.
+
+    MuPDF prints its warnings to stdout. One warning about a slightly damaged
+    document would land between the pixels and break the stream.
+    """
+    out = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)
+    return out
 
 
 def read_exact(stream, n):

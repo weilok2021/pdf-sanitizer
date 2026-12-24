@@ -14,7 +14,7 @@ import secrets
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import protocol
@@ -191,19 +191,20 @@ class Watchdog:
 @dataclass
 class Outcome:
     pages: int
-    blank_pages: int  # pages that are pure white
+    blank_pages: list[int]  # the numbers of the pages that are pure white
+    reader_notes: list[str] = field(default_factory=list)  # problems the reader met, safe to print
 
 
 def relay(src, dst, on_page=None, touch=None):
     """Copy a pixel stream from src to dst, checking every number.
 
     The host writes a fresh header and fresh page sizes from the checked
-    values. It copies only the pixel bytes as they are. It also counts pure
+    values. It copies only the pixel bytes as they are. It also notes pure
     white pages, so a document the sandbox could not really read is caught.
     """
     pages = protocol.read_header(src)
     dst.write(protocol.pack_header(pages))
-    blank_pages = 0
+    blank_pages = []
     for number in range(1, pages + 1):
         width, height = protocol.read_page_size(src)
         dst.write(protocol.pack_page_size(width, height))
@@ -219,7 +220,8 @@ def relay(src, dst, on_page=None, touch=None):
             left -= len(chunk)
             if touch:
                 touch()
-        blank_pages += blank
+        if blank:
+            blank_pages.append(number)
         if on_page:
             on_page(number, pages)
     protocol.expect_end(src)
@@ -359,10 +361,11 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
             raise _failed(render, "The sandbox could not open the document.", render_code)
         if rebuild_code != 0:
             raise _failed(rebuild, "The rebuild step failed.", rebuild_code)
-        if outcome.blank_pages == outcome.pages:
+        if len(outcome.blank_pages) == outcome.pages:
             raise SanitizeError(
                 "Every page came out blank, so the sandbox could not really read this document."
             )
+        outcome.reader_notes = render.stderr_lines()
         return outcome
     finally:
         watchdog.stop()

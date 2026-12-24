@@ -83,6 +83,16 @@ class OtherErrorTest(unittest.TestCase):
         self.assertNotIn("could not write", stdout.getvalue())
 
 
+class CopyWarningTest(unittest.TestCase):
+    def test_complete_copy_has_no_warnings(self):
+        self.assertEqual(cli._copy_warnings(sandbox.Outcome(3, [])), [])
+
+    def test_blank_pages_and_reader_problems_are_named(self):
+        blank, problem = cli._copy_warnings(sandbox.Outcome(40, list(range(1, 13)), ["zlib error"]))
+        self.assertIn("1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more", blank)
+        self.assertIn("zlib error", problem)
+
+
 class FakeTerminal(io.StringIO):
     def isatty(self):
         return True

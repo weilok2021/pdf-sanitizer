@@ -115,6 +115,22 @@ def _shown(path, args):
     return safe(str(path))
 
 
+def _copy_warnings(outcome):
+    """What the user should know about a safe copy that was made but may lack something."""
+    warnings = []
+    blank = outcome.blank_pages
+    if blank:
+        shown = ", ".join(map(str, blank[:10]))
+        if len(blank) > 10:
+            shown += f" and {len(blank) - 10} more"
+        warnings.append(f"These pages came out blank: {shown}. If they should not be, the original is damaged there.")
+    if outcome.reader_notes:
+        warnings.append(
+            f"The reader met problems in the original, so something may be missing. The last one: {outcome.reader_notes[-1]}"
+        )
+    return warnings
+
+
 class _Progress:
     """The "page 3/80" line. It rewrites itself, so it has no line end until the last page."""
 
@@ -200,6 +216,8 @@ def _sanitize_one(path, args, made):
     size_mb = final.stat().st_size / (1024 * 1024)
     seconds = time.monotonic() - started
     _say(f"  Safe copy: {_shown(final, args)} ({outcome.pages} pages, {size_mb:.1f} MB, {seconds:.0f} s)")
+    for warning in _copy_warnings(outcome):
+        _say(f"  warning: {warning}")
     return True
 
 

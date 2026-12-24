@@ -88,6 +88,28 @@ def long_pdf(pages):
     return _pdf(objects)
 
 
+def damaged_pdf():
+    """Three pages. Page 1 asks for a picture that is not there, page 2 cannot
+    be unpacked, and page 3 is fine. MuPDF warns about both and carries on."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    contents = [
+        _stream(b"BT /F1 28 Tf 72 700 Td (PAGE ONE) Tj ET /Missing Do"),
+        b"<< /Length 24 /Filter /FlateDecode >>\nstream\nthis is not packed data!\nendstream",
+        _stream(b"BT /F1 28 Tf 72 700 Td (PAGE THREE) Tj ET"),
+    ]
+    for i, content in enumerate(contents):
+        objects.append(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R"
+            b" /Resources << /Font << /F1 3 0 R >> >> >>" % (5 + 2 * i)
+        )
+        objects.append(content)
+    return _pdf(objects)
+
+
 def risky_epub():
     """A small EPUB with inline and external scripts and a web link."""
     container = (

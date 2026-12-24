@@ -130,6 +130,7 @@ def main():
     if not re.fullmatch(r"[a-z_]{3,20}(\+[a-z_]{3,20}){0,4}", language):
         fail("bad OCR language name")
 
+    stdout = protocol.take_stdout()
     inp = sys.stdin.buffer
     out = pymupdf.open()
     try:
@@ -141,8 +142,8 @@ def main():
     except protocol.StreamError as e:
         fail(f"bad pixel stream: {e}")
 
-    sys.stdout.buffer.write(out.tobytes(garbage=3, deflate=True))
-    sys.stdout.buffer.flush()
+    stdout.write(out.tobytes(garbage=3, deflate=True))
+    stdout.flush()
 
 
 if __name__ == "__main__":

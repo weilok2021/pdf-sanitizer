@@ -185,6 +185,32 @@ class SanitizeTest(unittest.TestCase):
         self.assertEqual(report["risky"], [])
         self.assertEqual(report["text"].strip(), "")
 
+    def test_damaged_pdf_still_gets_a_copy_and_the_damage_is_reported(self):
+        # MuPDF's warnings once landed between the pixels, and the user was
+        # told that the file may be malicious.
+        path = self.write("damaged.pdf", fixtures.damaged_pdf())
+        out = io.BytesIO()
+        outcome = sandbox.sanitize(path, out, "pdf", timeout=120)
+        text = inspect_pdf(out.getvalue())["text"]
+        self.assertIn("PAGE ONE", text)
+        self.assertIn("PAGE THREE", text)
+        self.assertEqual((outcome.pages, outcome.blank_pages), (3, [2]))
+        self.assertTrue(any("MuPDF" in note for note in outcome.reader_notes), outcome.reader_notes)
+
+    def test_epub_with_a_css_mistake_still_gets_a_copy(self):
+        files = fixtures.risky_epub()
+        chapter = files["OEBPS/chapter1.xhtml"]
+        files["OEBPS/chapter1.xhtml"] = chapter.replace("<p>", '<p style="colr: ;; foo(">')
+        path = os.path.join(self.dir.name, "css.epub")
+        fixtures.write_epub(path, files)
+        _, data = self.sanitize(path, "epub")
+        self.assertIn(fixtures.EPUB_MARKER, inspect_pdf(data)["text"])
+
+    def test_healthy_pdf_has_no_notes(self):
+        path = self.write("risky.pdf", fixtures.risky_pdf())
+        outcome = sandbox.sanitize(path, io.BytesIO(), "pdf", ocr=False, timeout=120)
+        self.assertEqual((outcome.blank_pages, outcome.reader_notes), ([], []))
+
     def test_broken_book_fails_with_a_plain_message(self):
         path = self.write("broken.pdf", b"%PDF-1.7\nthis is not really a pdf\n")
         with self.assertRaises(sandbox.SanitizeError) as caught:
