@@ -229,10 +229,10 @@ class CompromisedRendererTest(unittest.TestCase):
         with open(self.book, "wb") as f:
             f.write(fixtures.risky_pdf())
 
-    def run_with_renderer(self, code, timeout=120):
+    def run_with_renderer(self, code, **limits):
         fake = lambda kind, dpi: ["python", "-I", "-c", code]  # noqa: E731
         with mock.patch.object(sandbox, "render_argv", fake):
-            return sandbox.sanitize(self.book, io.BytesIO(), "pdf", timeout=timeout)
+            return sandbox.sanitize(self.book, io.BytesIO(), "pdf", **{"timeout": 120, **limits})
 
     def test_oversized_page_is_rejected(self):
         code = (
@@ -278,6 +278,19 @@ class CompromisedRendererTest(unittest.TestCase):
         self.assertIn("nothing happened", str(caught.exception))
         for name in names:
             self.assertFalse(container_exists(name), f"{name} is still running")
+
+    def test_renderer_that_only_looks_busy_is_stopped(self):
+        # It sends data all the time, so it never looks stuck.
+        code = (
+            "import sys, time; w = sys.stdout.buffer\n"
+            "w.write(b'BCP1' + (5000).to_bytes(4, 'big') + (10000).to_bytes(4, 'big') * 2)\n"
+            "while True: w.write(bytes(2 ** 20)); w.flush(); time.sleep(1)"
+        )
+        started = time.monotonic()
+        with self.assertRaises(sandbox.SanitizeError) as caught:
+            self.run_with_renderer(code, timeout=10, max_time=15)
+        self.assertIn("more than 0.25 minutes", str(caught.exception))
+        self.assertGreater(time.monotonic() - started, 14)
 
     def test_out_of_memory_says_so(self):
         code = "x = bytearray(3 * 1024 ** 3)"  # more than the 2 GB limit

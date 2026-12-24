@@ -221,13 +221,19 @@ class Stage:
 
 
 class Watchdog:
-    """Kill the stages when no data has moved for `timeout` seconds."""
+    """Kill the stages when no data has moved for `timeout` seconds, or when
+    the whole document takes more than `max_time` seconds.
 
-    def __init__(self, timeout, on_expire):
+    The second limit is for a hijacked reader that keeps sending a little
+    data: for the first limit, it would look busy for ever.
+    """
+
+    def __init__(self, timeout, max_time, on_expire):
         self.timeout = timeout
+        self.max_time = max_time
         self.on_expire = on_expire
-        self.fired = False
-        self._last = time.monotonic()
+        self.reason = None  # why it stopped the stages, once it has
+        self._started = self._last = time.monotonic()
         self._stop = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -239,8 +245,12 @@ class Watchdog:
 
     def _run(self):
         while not self._stop.wait(1):
-            if time.monotonic() - self._last > self.timeout:
-                self.fired = True
+            now = time.monotonic()
+            if now - self._last > self.timeout:
+                self.reason = f"Stopped: nothing happened for {self.timeout} seconds."
+            elif now - self._started > self.max_time:
+                self.reason = f"Stopped: it took more than {self.max_time / 60:g} minutes. --max-time allows more."
+            if self.reason:
                 self.on_expire()
                 return
 
@@ -354,7 +364,7 @@ def rebuild_argv(dpi, ocr, language):
     return ["python", "-I", "/app/rebuild.py", str(dpi), "ocr" if ocr else "no-ocr", language]
 
 
-def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeout=300, on_page=None):
+def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeout=300, max_time=3600, on_page=None):
     """Turn the document at src_path into a safe PDF written to out_file.
 
     Return an Outcome. Raise SanitizeError on any failure.
@@ -377,10 +387,10 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
     def check_failures():
         if failures:
             raise SanitizeError(failures[0])
-        if watchdog.fired:
-            raise SanitizeError(f"Stopped: nothing happened for {timeout} seconds.")
+        if watchdog.reason:
+            raise SanitizeError(watchdog.reason)
 
-    watchdog = Watchdog(timeout, kill_all)
+    watchdog = Watchdog(timeout, max_time, kill_all)
     feeder = threading.Thread(target=_feed, args=(src_path, render, watchdog, failures, kill_all), daemon=True)
     sink = threading.Thread(target=_sink, args=(rebuild, out_file, watchdog, failures, kill_all), daemon=True)
     feeder.start()

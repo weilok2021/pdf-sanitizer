@@ -39,6 +39,11 @@ class OptionTest(unittest.TestCase):
         self.assertEqual(cli._parse_sanitize(["--lang", "eng", "book.pdf"]).lang, "eng")
 
 
+    def test_time_limits_have_a_minimum(self):
+        self.assertIn("--timeout must be", self.parse_error(["--timeout", "9", "book.pdf"]))
+        self.assertIn("--max-time must be", self.parse_error(["--max-time", "0", "book.pdf"]))
+
+
 class ReportTest(unittest.TestCase):
     def report(self, path):
         stdout = io.StringIO()
