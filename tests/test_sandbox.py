@@ -344,6 +344,20 @@ class CompromisedRendererTest(unittest.TestCase):
         self.assertIn("more than 0.25 minutes", str(caught.exception))
         self.assertGreater(time.monotonic() - started, 14)
 
+    def test_stopping_while_docker_still_creates_the_container_leaves_none(self):
+        # Docker finished creating it after the clean-up had already looked.
+        stages = []
+        for step in range(12):
+            stage = sandbox.Stage("race", TAG, ["python", "-I", "-c", "import time; time.sleep(60)"])
+            stages.append(stage)
+            time.sleep(step * 0.02)
+            stage.close()
+        time.sleep(2)
+        left = [stage.name for stage in stages if container_exists(stage.name)]
+        for name in left:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        self.assertEqual(left, [])
+
     def test_out_of_memory_says_so(self):
         code = "x = bytearray(3 * 1024 ** 3)"  # more than the 2 GB limit
         with self.assertRaises(sandbox.SanitizeError) as caught:

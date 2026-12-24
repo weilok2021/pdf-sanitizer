@@ -213,10 +213,16 @@ class Stage:
                 return
             if self.proc.poll() is None:
                 self.proc.kill()
-            try:
-                subprocess.run(["docker", "rm", "-f", self.name], capture_output=True, timeout=30)
-            except subprocess.TimeoutExpired:
-                pass
+            # Docker may still be creating the container. It then is not there
+            # to remove yet, so look again a little later.
+            for _ in range(4):
+                try:
+                    removed = subprocess.run(["docker", "rm", "-f", self.name], capture_output=True, timeout=30)
+                except subprocess.TimeoutExpired:
+                    break
+                if self.name.encode() in removed.stdout:
+                    break
+                time.sleep(0.5)
             self._killed = True
 
     def wait(self, timeout=None):
