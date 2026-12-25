@@ -318,6 +318,15 @@ class CompromisedRendererTest(unittest.TestCase):
         with mock.patch.object(sandbox, "render_argv", fake):
             return sandbox.sanitize(self.book, io.BytesIO(), "pdf", **{"timeout": 120, **limits})
 
+    def test_warning_from_docker_does_not_make_a_document_look_damaged(self):
+        code = (
+            "import runpy, sys\n"
+            "print('WARNING: Your kernel does not support swap limit capabilities', file=sys.stderr)\n"
+            "sys.argv = ['render.py', 'pdf', '72']\n"
+            "runpy.run_path('/app/render.py', run_name='__main__')"
+        )
+        self.assertEqual(self.run_with_renderer(code).reader_notes, [])
+
     def test_oversized_page_is_rejected(self):
         code = (
             "import sys; w = sys.stdout.buffer\n"

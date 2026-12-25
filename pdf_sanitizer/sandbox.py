@@ -476,7 +476,8 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
             raise SanitizeError(
                 "Every page came out blank, so the sandbox could not really read this document."
             )
-        outcome.reader_notes = render.stderr_lines()
+        # Only MuPDF's own messages: Docker prints warnings about this computer there too.
+        outcome.reader_notes = [line for line in render.stderr_lines() if line.startswith("MuPDF ")]
         for line in rebuild.stderr_lines():
             if line.startswith(protocol.NO_TEXT_NOTE):
                 outcome.pages_without_text = line.removeprefix(protocol.NO_TEXT_NOTE)
