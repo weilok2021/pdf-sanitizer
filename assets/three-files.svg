@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 312" width="880" height="312" role="img" aria-label="How far three files get. A PDF with a hidden script passes all four steps and gives a safe copy without the script. invoice.pdf.exe is refused at the first step. A PDF that attacks the reader is stopped at the third step and gives no copy.">
+  <style>
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 14px; fill: #0f172a; }
+    .big { font-size: 28px; font-weight: 800; fill: #ffffff; }
+    .h { font-size: 17px; font-weight: 700; }
+    .b { font-weight: 700; }
+    .w { fill: #ffffff; }
+    .s { font-size: 13px; fill: #475569; }
+    .l { font-size: 13px; fill: #b6c8f5; }
+    .m { font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: 11.5px; fill: #e2e8f0; white-space: pre; }
+  </style>
+  <rect width="880" height="312" rx="16" fill="#1d4ed8"/>
+  <text x="336.5" y="42" class="b w" text-anchor="middle">1. Check</text>
+  <text x="481.5" y="42" class="b w" text-anchor="middle">2. Open sealed</text>
+  <text x="626.5" y="42" class="b w" text-anchor="middle">3. Inspect</text>
+  <text x="771.5" y="42" class="b w" text-anchor="middle">4. Build</text>
+  <text x="28" y="90" class="b w">PDF with a hidden script</text>
+  <text x="28" y="110" class="l">You get a safe copy</text>
+  <rect x="268" y="62" width="137" height="66" rx="8" fill="#4ade80"/>
+  <text x="336.5" y="100" text-anchor="middle">Real PDF</text>
+  <rect x="413" y="62" width="137" height="66" rx="8" fill="#4ade80"/>
+  <text x="481.5" y="100" text-anchor="middle">Script is shut in</text>
+  <rect x="558" y="62" width="137" height="66" rx="8" fill="#4ade80"/>
+  <text x="626.5" y="100" text-anchor="middle">Only dots pass</text>
+  <rect x="703" y="62" width="137" height="66" rx="8" fill="#4ade80"/>
+  <text x="771.5" y="100" text-anchor="middle">Clean copy built</text>
+  <text x="28" y="168" class="b w">invoice.pdf.exe</text>
+  <text x="28" y="188" class="l">Refused, never opened</text>
+  <rect x="268" y="140" width="137" height="66" rx="8" fill="#ff8585"/>
+  <text x="336.5" y="178" text-anchor="middle">It's a program</text>
+  <rect x="413" y="140" width="137" height="66" rx="8" fill="#94aee8"/>
+  <text x="481.5" y="178" text-anchor="middle">Not reached</text>
+  <rect x="558" y="140" width="137" height="66" rx="8" fill="#94aee8"/>
+  <text x="626.5" y="178" text-anchor="middle">Not reached</text>
+  <rect x="703" y="140" width="137" height="66" rx="8" fill="#94aee8"/>
+  <text x="771.5" y="178" text-anchor="middle">Not reached</text>
+  <text x="28" y="246" class="b w">PDF that attacks the reader</text>
+  <text x="28" y="266" class="l">Stopped, no copy made</text>
+  <rect x="268" y="218" width="137" height="66" rx="8" fill="#4ade80"/>
+  <text x="336.5" y="256" text-anchor="middle">Real PDF</text>
+  <rect x="413" y="218" width="137" height="66" rx="8" fill="#ff8585"/>
+  <text x="481.5" y="256" text-anchor="middle">Attack is shut in</text>
+  <rect x="558" y="218" width="137" height="66" rx="8" fill="#ff8585"/>
+  <text x="626.5" y="256" text-anchor="middle">Bad data, stopped</text>
+  <rect x="703" y="218" width="137" height="66" rx="8" fill="#94aee8"/>
+  <text x="771.5" y="256" text-anchor="middle">Shut down</text>
+</svg>
