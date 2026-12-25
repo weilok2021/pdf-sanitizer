@@ -80,6 +80,13 @@ def image_age_days(tag):
     return (datetime.now(timezone.utc) - created.replace(tzinfo=timezone.utc)).days
 
 
+def _image_id(tag):
+    result = subprocess.run(
+        ["docker", "image", "inspect", tag, "--format", "{{.Id}}"], capture_output=True, text=True
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
 def build_image(tag):
     """Build the sandbox image. This is the only step that uses the network.
 
@@ -87,7 +94,14 @@ def build_image(tag):
     again would bring no security updates.
     """
     command = ["docker", "build", "--no-cache", "-t", tag, "-f", str(ROOT / "container" / "Dockerfile"), str(ROOT)]
-    return subprocess.run(command).returncode == 0
+    before = _image_id(tag)
+    if subprocess.run(command).returncode != 0:
+        return False
+    if before and before != _image_id(tag):
+        # The new image took over the name. Docker's older image store keeps
+        # the old one without a name, and it takes hundreds of megabytes.
+        subprocess.run(["docker", "image", "rm", before], capture_output=True)
+    return True
 
 
 def remove_old_images(current):

@@ -437,6 +437,33 @@ class CompromisedRendererTest(unittest.TestCase):
         self.assertIn("ran out of memory", str(caught.exception))
 
 
+class ImageBuildTest(unittest.TestCase):
+    """build_image() against a made-up Docker."""
+
+    def build(self, before, after, exit_code=0):
+        ids, removed = [before, after], []
+
+        def run(command, **_):
+            if command[:3] == ["docker", "image", "inspect"]:
+                image = ids.pop(0)
+                return mock.Mock(returncode=0 if image else 1, stdout=image + "\n")
+            if command[:3] == ["docker", "image", "rm"]:
+                removed.extend(command[3:])
+            return mock.Mock(returncode=exit_code)
+
+        with mock.patch.object(sandbox.subprocess, "run", run):
+            built = sandbox.build_image("any")
+        return built, removed
+
+    def test_image_that_lost_its_name_is_removed(self):
+        self.assertEqual(self.build("sha256:old", "sha256:new"), (True, ["sha256:old"]))
+
+    def test_nothing_else_is_removed(self):
+        self.assertEqual(self.build("", "sha256:new"), (True, []))
+        self.assertEqual(self.build("sha256:same", "sha256:same"), (True, []))
+        self.assertEqual(self.build("sha256:old", "", exit_code=1), (False, []))
+
+
 class ImageAgeTest(unittest.TestCase):
     def age(self, output):
         with mock.patch.object(sandbox.subprocess, "run", return_value=mock.Mock(stdout=output)):
