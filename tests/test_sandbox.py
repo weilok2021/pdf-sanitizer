@@ -289,6 +289,60 @@ class SanitizeTest(unittest.TestCase):
         self.assertEqual((outcome.pages_without_text, report["pages"]), ("1", 2))
         self.assertIn("Page 2 line 1", report["text"])
 
+    def test_worker_that_dies_after_its_server_only_loses_its_text(self):
+        # Nobody is left to tell how the worker ended. That once looked like broken OCR.
+        outcome, report = self.rebuild_with(
+            "import os, rebuild, signal\n"
+            "real = rebuild.start_job\n"
+            "def start_job(context, number, *rest):\n"
+            "    job = real(context, number, *rest)\n"
+            "    if number == 1:\n"
+            "        os.kill(rebuild.forkserver._forkserver._forkserver_pid, signal.SIGKILL)\n"
+            "        os.kill(job.process.pid, signal.SIGKILL)\n"
+            "    return job\n"
+            "rebuild.start_job = start_job\n"
+            "rebuild.main()"
+        )
+        self.assertEqual((outcome.pages_without_text, report["pages"]), ("1", 2))
+        self.assertIn("Page 2 line 1", report["text"])
+
+    def test_server_that_dies_while_it_starts_a_worker_only_loses_one_text(self):
+        outcome, report = self.rebuild_with(
+            "import os, rebuild, signal, threading\n"
+            "real = rebuild.start_job\n"
+            "def start_job(context, number, *rest):\n"
+            "    if number == 1:\n"
+            "        server = rebuild.forkserver._forkserver._forkserver_pid\n"
+            "        os.kill(server, signal.SIGSTOP)\n"  # it takes the request, and never answers
+            "        threading.Timer(1, os.kill, (server, signal.SIGKILL)).start()\n"
+            "    return real(context, number, *rest)\n"
+            "rebuild.start_job = start_job\n"
+            "rebuild.main()"
+        )
+        self.assertEqual((outcome.pages_without_text, report["pages"]), ("1", 2))
+        self.assertIn("Page 2 line 1", report["text"])
+
+    def test_slow_worker_is_stopped_even_when_its_server_is_gone(self):
+        info = probe(
+            "import json, multiprocessing, os, signal, sys, time\n"
+            "sys.path.insert(0, '/app')\n"
+            "import rebuild\n"
+            "if __name__ == '__main__':\n"
+            "    context = rebuild.start_worker_server()\n"
+            "    rebuild.OCR_SECONDS = 0\n"
+            "    job = rebuild.start_job(context, 1, 3000, 3000, os.urandom(27000000), 300, 'eng')\n"
+            "    server = rebuild.forkserver._forkserver._forkserver_pid\n"
+            "    os.kill(server, signal.SIGKILL)\n"
+            "    os.waitid(os.P_PID, server, os.WEXITED | os.WNOWAIT)\n"
+            "    multiprocessing.active_children()\n"  # looks at every worker, as starting one does
+            "    page = rebuild.finish_job(job)\n"
+            "    time.sleep(1)\n"
+            # The worker now belongs to process 1 of the container, which is this one.
+            "    pid, status = os.waitpid(job.process.pid, os.WNOHANG)\n"
+            "    print(json.dumps({'page': page, 'stopped': pid != 0, 'signal': status}))"
+        )
+        self.assertEqual(info, {"page": None, "stopped": True, "signal": signal.SIGKILL})
+
     def test_finished_pdf_is_not_held_in_memory_twice(self):
         # Twelve grainy photos once got through OCR, and failed at the very last step.
         info = probe(
@@ -308,16 +362,25 @@ class SanitizeTest(unittest.TestCase):
 
     def test_running_out_of_memory_stops_a_worker_first(self):
         info = probe(
-            "import json, os, sys\n"
+            "import json, os, sys, time\n"
             "sys.path.insert(0, '/app')\n"
             "import rebuild\n"
             "if __name__ == '__main__':\n"
-            "    rebuild.start_worker_server()\n"
+            "    context = rebuild.start_worker_server()\n"
             "    server = rebuild.forkserver._forkserver._forkserver_pid\n"
             "    score = lambda pid: int(open(f'/proc/{pid}/oom_score_adj').read())\n"
-            "    print(json.dumps({'main': score(os.getpid()), 'workers': score(server)}))"
+            "    pipe, worker_end = context.Pipe()\n"  # it gets no pixels, so the worker waits
+            "    worker = context.Process(target=rebuild.ocr_worker, args=(worker_end, 1, 1, 72, 'eng'), daemon=True)\n"
+            "    worker.start()\n"
+            "    end = time.monotonic() + 10\n"
+            "    while score(worker.pid) <= score(server) and time.monotonic() < end: time.sleep(0.05)\n"
+            "    print(json.dumps([score(os.getpid()), score(server), score(worker.pid)]))"
         )
-        self.assertEqual(info, {"main": 0, "workers": 1000})
+        main, server, worker = info
+        self.assertEqual((main, worker), (0, 1000))
+        # Far enough below a worker that the server's own size cannot make up for it,
+        # and high enough that a worker which has only just started goes before main.
+        self.assertEqual(server, 900)
 
     def test_text_pages_stay_lossless(self):
         path = self.write("risky.pdf", fixtures.risky_pdf())

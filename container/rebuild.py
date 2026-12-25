@@ -15,6 +15,7 @@ for OCR is kept as a picture without text, and named on stderr at the end.
 import multiprocessing
 import os
 import re
+import signal
 import sys
 import time
 import zlib
@@ -35,6 +36,13 @@ OCR_SECONDS = 60
 # times a page's own size, so this keeps large pages inside the memory limit.
 # A single page may be larger: it then runs alone.
 MAX_IN_FLIGHT = 192 * 1024 * 1024
+# Who Linux stops when the container runs out of memory: the highest score plus
+# size, where 1000 counts as much as the whole memory limit. First a worker, then
+# the server that starts them, and last this process (0), which holds the copy.
+WORKER_STOP_SCORE = 1000
+SERVER_STOP_SCORE = 900
+# What multiprocessing reports for a worker whose server died before it.
+UNKNOWN_EXIT = 255
 
 # Photo pages are stored as JPEG, which is many times smaller. Text pages stay
 # lossless: JPEG makes them bigger, and blurs the letters.
@@ -142,25 +150,28 @@ def ocr_worker(pipe, width, height, dpi, language):
     With one process per page, all its memory is given back, and a page that
     is too much for OCR takes nothing else down with it.
     """
+    set_stop_score(WORKER_STOP_SCORE)
     pipe.send_bytes(ocr_page(width, height, pipe.recv_bytes(), dpi, language))
 
 
 def start_worker_server():
     """Return the context that starts workers.
 
-    If the container runs out of memory, Linux must stop a worker, not this
-    process. A worker takes over the setting from the server that starts it,
-    so set it here while the server starts, and then take it back.
+    A process takes over the stop score of the one that starts it. So raise it
+    here while the server starts, and then take it back. That way a new worker
+    goes before this process even before it has set its own score.
+
+    If the server dies, multiprocessing starts another one by itself.
     """
     context = multiprocessing.get_context("forkserver")
     context.set_forkserver_preload(["pymupdf"])  # load it once, not once per page
-    set_first_to_stop(1000)
+    set_stop_score(SERVER_STOP_SCORE)
     forkserver.ensure_running()
-    set_first_to_stop(0)
+    set_stop_score(0)
     return context
 
 
-def set_first_to_stop(score):
+def set_stop_score(score):
     try:
         with open("/proc/self/oom_score_adj", "w") as f:
             f.write(str(score))
@@ -176,7 +187,7 @@ class Job:
     width: int
     height: int
     samples: bytes  # kept, in case the page must go on without OCR
-    process: multiprocessing.Process
+    process: multiprocessing.Process | None  # None if it could not be started
     pipe: object  # pixels go in, the finished page comes out
     deadline: float
 
@@ -184,17 +195,32 @@ class Job:
 def start_job(context, number, width, height, samples, dpi, language):
     pipe, worker_end = context.Pipe()
     process = context.Process(target=ocr_worker, args=(worker_end, width, height, dpi, language), daemon=True)
-    process.start()
-    worker_end.close()  # so that a worker that dies ends the pipe
     try:
-        pipe.send_bytes(samples)
-    except OSError:
-        pass  # the worker died; finish_job sees that too
+        process.start()
+    except (EOFError, OSError):
+        process = None  # the server died just now; the next page gets a new one
+    worker_end.close()  # so that a worker that dies ends the pipe
+    if process:
+        try:
+            pipe.send_bytes(samples)
+        except OSError:
+            pass  # the worker died; finish_job sees that too
     return Job(number, width, height, samples, process, pipe, time.monotonic() + OCR_SECONDS)
+
+
+def kill_worker(process):
+    """Like process.kill(), which does nothing once the worker's server is gone."""
+    try:
+        os.kill(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def finish_job(job):
     """Wait for the page. Return it as a one-page PDF, or None if it was too much for OCR."""
+    if job.process is None:
+        job.pipe.close()
+        return None
     page = None
     in_time = job.pipe.poll(max(0, job.deadline - time.monotonic()))
     if in_time:
@@ -203,10 +229,10 @@ def finish_job(job):
         except (EOFError, OSError):
             pass  # the worker died
     else:
-        job.process.kill()
+        kill_worker(job.process)
     job.process.join()
     job.pipe.close()
-    if page is None and in_time and job.process.exitcode >= 0:
+    if page is None and in_time and 0 <= job.process.exitcode < UNKNOWN_EXIT:
         # It was not killed: OCR itself is broken, which would fail on every page.
         fail(f"OCR failed on page {job.number}")
     return page
