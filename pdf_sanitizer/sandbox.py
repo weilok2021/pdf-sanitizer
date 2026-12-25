@@ -285,6 +285,7 @@ class Outcome:
     pages: int
     blank_pages: list[int]  # the numbers of the pages that are pure white
     reader_notes: list[str] = field(default_factory=list)  # problems the reader met, safe to print
+    pages_without_text: str = ""  # pages that were too much for OCR, such as "3, 5"
 
 
 def relay(src, dst, on_page=None, touch=None):
@@ -458,6 +459,9 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
                 "Every page came out blank, so the sandbox could not really read this document."
             )
         outcome.reader_notes = render.stderr_lines()
+        for line in rebuild.stderr_lines():
+            if line.startswith(protocol.NO_TEXT_NOTE):
+                outcome.pages_without_text = line.removeprefix(protocol.NO_TEXT_NOTE)
         return outcome
     finally:
         watchdog.stop()

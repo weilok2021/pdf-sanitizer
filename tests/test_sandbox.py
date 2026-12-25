@@ -257,6 +257,36 @@ class SanitizeTest(unittest.TestCase):
         text = inspect_pdf(data)["text"]
         self.assertTrue("PHOTO 1" in text and "PHOTO 4" in text, text[:300])
 
+    def rebuild_with(self, patch):
+        """Run the real rebuild stage on a two-page document, with some of its code replaced."""
+        code = f"import runpy, sys\nsys.argv = ['rebuild.py', *sys.argv[1:]]\nsys.path.insert(0, '/app')\n{patch}"
+        path = self.write("long.pdf", fixtures.long_pdf(2))
+        out = io.BytesIO()
+        fake = lambda dpi, ocr, language: ["python", "-I", "-c", code, str(dpi), "ocr", language]  # noqa: E731
+        with mock.patch.object(sandbox, "rebuild_argv", fake):
+            outcome = sandbox.sanitize(path, out, "pdf", timeout=120)
+        return outcome, inspect_pdf(out.getvalue())
+
+    def test_page_that_takes_ocr_too_long_is_kept_without_text(self):
+        # The grain of a bad photo once kept OCR busy for many minutes.
+        outcome, report = self.rebuild_with("import rebuild; rebuild.OCR_SECONDS = 0; rebuild.main()")
+        self.assertEqual((outcome.pages_without_text, report["pages"], report["text"].strip()), ("1, 2", 2, ""))
+
+    def test_page_that_kills_ocr_is_kept_without_text(self):
+        # Like a worker that runs out of memory. It once failed the whole document with a traceback.
+        outcome, report = self.rebuild_with(
+            "import os, rebuild\n"
+            "real = rebuild.start_job\n"
+            "def start_job(context, number, *rest):\n"
+            "    job = real(context, number, *rest)\n"
+            "    if number == 1: job.process.kill()\n"
+            "    return job\n"
+            "rebuild.start_job = start_job\n"
+            "rebuild.main()"
+        )
+        self.assertEqual((outcome.pages_without_text, report["pages"]), ("1", 2))
+        self.assertIn("Page 2 line 1", report["text"])
+
     def test_text_pages_stay_lossless(self):
         path = self.write("risky.pdf", fixtures.risky_pdf())
         for ocr in (True, False):

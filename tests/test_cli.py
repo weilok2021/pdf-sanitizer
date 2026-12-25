@@ -96,6 +96,10 @@ class CopyWarningTest(unittest.TestCase):
         self.assertIn("1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more", blank)
         self.assertIn("zlib error", problem)
 
+    def test_pages_without_searchable_text_are_named(self):
+        (warning,) = cli._copy_warnings(sandbox.Outcome(9, [], pages_without_text="3, 5"))
+        self.assertIn("these pages: 3, 5.", warning)
+
 
 class FakeTerminal(io.StringIO):
     def isatty(self):

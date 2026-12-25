@@ -24,6 +24,9 @@ MAX_PAGES = 5000
 MAX_SIDE = 10000  # pixels, for both width and height
 CHANNELS = 3  # RGB
 
+# How the rebuild stage names pages it kept as pictures without OCR text.
+NO_TEXT_NOTE = "rebuild: pages without OCR text: "
+
 _U32 = struct.Struct(">I")
 _SIZE = struct.Struct(">II")
 

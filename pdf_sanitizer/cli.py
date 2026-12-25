@@ -131,6 +131,11 @@ def _copy_warnings(outcome):
         if len(blank) > 10:
             shown += f" and {len(blank) - 10} more"
         warnings.append(f"These pages came out blank: {shown}. If they should not be, the original is damaged there.")
+    if outcome.pages_without_text:
+        warnings.append(
+            f"You cannot search or copy text on these pages: {outcome.pages_without_text}."
+            " They were too much for OCR, for example a very grainy photo."
+        )
     if outcome.reader_notes:
         warnings.append(
             f"The reader met problems in the original, so something may be missing. The last one: {outcome.reader_notes[-1]}"
