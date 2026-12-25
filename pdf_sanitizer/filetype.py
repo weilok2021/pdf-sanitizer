@@ -164,6 +164,20 @@ class _CappedFile(io.BufferedReader):
         return data
 
 
+def _says_epub(zf, entry):
+    """True if the "mimetype" entry marks this ZIP as an EPUB.
+
+    Read only the few bytes needed. A crafted entry says it is 20 bytes long
+    and unpacks to gigabytes, and zf.read() unpacks it all before it looks.
+    An EPUB stores this entry as it is; some tools deflate it. The other
+    methods cannot be unpacked a little at a time.
+    """
+    if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        return False
+    with zf.open(entry) as f:
+        return f.read(100).strip() == b"application/epub+zip"
+
+
 def _inspect_zip(path, warnings):
     try:
         with _CappedFile(io.FileIO(path)) as f, zipfile.ZipFile(f) as zf:
@@ -181,7 +195,7 @@ def _inspect_zip(path, warnings):
                 return _reject("Word, Excel or PowerPoint file", "Office files are not supported yet.", warnings)
             mimetype = next((i for i in infos if i.filename == "mimetype"), None)
             if mimetype is not None and mimetype.file_size <= 100:
-                if zf.read(mimetype).strip() == b"application/epub+zip":
+                if _says_epub(zf, mimetype):
                     scripts = [n for n in names if _ending(n) == ".js"]
                     extra = None
                     if scripts:

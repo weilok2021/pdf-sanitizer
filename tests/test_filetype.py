@@ -213,6 +213,28 @@ class FileTypeTest(unittest.TestCase):
         self.assertIn("huge list", verdict.what)
         self.assertLess(tracemalloc.get_traced_memory()[1], 3 * filetype.MAX_ZIP_LIST)
 
+    def test_mimetype_that_unpacks_to_gigabytes_is_not_unpacked(self):
+        # A file under 1 KB once used 800 MB here, on the host.
+        size = 200 * 1024 * 1024
+        for method in (zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2):
+            with self.subTest(method=method):
+                path = os.path.join(self.dir.name, "bomb.epub")
+                with zipfile.ZipFile(path, "w", method) as zf, zf.open("mimetype", "w") as entry:
+                    entry.write(b"application/epub+zip")
+                    for _ in range(size // 2**20):
+                        entry.write(bytes(2**20))
+                with open(path, "rb") as f:
+                    data = f.read()
+                # Make the file claim that the entry is only 20 bytes long.
+                data = data.replace(struct.pack("<I", size + 20), struct.pack("<I", 20))
+                path = self.make("bomb.epub", data)
+                tracemalloc.start()
+                verdict = filetype.inspect(path)
+                peak = tracemalloc.get_traced_memory()[1]
+                tracemalloc.stop()
+                self.assertFalse(verdict.ok)
+                self.assertLess(peak, 5 * 1024 * 1024)
+
     def test_zip_with_a_few_thousand_files_is_still_read(self):
         path = self.make_zip("comic.cbz", {f"page{i:05}.jpg": b"" for i in range(5000)})
         self.assertEqual(filetype.inspect(path).kind, "cbz")
