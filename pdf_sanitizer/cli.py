@@ -233,11 +233,19 @@ def _sanitize_one(path, args, made):
     return True
 
 
-def _stop_like_ctrl_c(*_):
+class _Stopped(KeyboardInterrupt):
+    """A stop signal arrived. The exit code is the usual one: 128 plus its number."""
+
+    def __init__(self, number):
+        super().__init__()
+        self.code = 128 + number
+
+
+def _stop_like_ctrl_c(stop_signal, _frame):
     """Closing the window (SIGHUP) or `kill` (SIGTERM) cleans up as Ctrl+C does."""
     for number in STOP_SIGNALS:
         signal.signal(number, signal.SIG_IGN)  # a second one must not break off the clean-up
-    raise KeyboardInterrupt
+    raise _Stopped(stop_signal)
 
 
 def _catch_stop_signals():
@@ -250,6 +258,18 @@ def _catch_stop_signals():
 def cmd_sanitize(argv):
     args = _parse_sanitize(argv)
     _catch_stop_signals()
+    try:
+        return _sanitize_all(args)
+    except KeyboardInterrupt as e:
+        # The sandbox and the half-written file are cleaned up on the way out.
+        try:
+            _say("\nStopped. The file in progress has no safe copy.")
+        except OSError:
+            pass  # the window is gone
+        return e.code if isinstance(e, _Stopped) else 130
+
+
+def _sanitize_all(args):
     if args.out_dir and not Path(args.out_dir).is_dir():
         _say(f"The folder {safe(args.out_dir)} does not exist.")
         return 1
@@ -268,24 +288,16 @@ def cmd_sanitize(argv):
     sandbox.remove_leftovers()
     results = []
     made = set()
-    try:
-        for path in args.files:
-            if args.from_windows:
-                try:
-                    path = windows.to_wsl_path(path)
-                except windows.IntegrationError as e:
-                    _say(f"{safe(path)}: {e}")
-                    results.append(False)
-                    continue
-            results.append(_sanitize_one(path, args, made))
-            _say()
-    except KeyboardInterrupt:
-        # The sandbox and the half-written file are cleaned up on the way out.
-        try:
-            _say("\nStopped. The file in progress has no safe copy.")
-        except OSError:
-            pass  # the window is gone
-        return 130
+    for path in args.files:
+        if args.from_windows:
+            try:
+                path = windows.to_wsl_path(path)
+            except windows.IntegrationError as e:
+                _say(f"{safe(path)}: {e}")
+                results.append(False)
+                continue
+        results.append(_sanitize_one(path, args, made))
+        _say()
     done = sum(results)
     _say(f"{done} of {len(results)} sanitized.")
     return 0 if all(results) else 1
@@ -361,11 +373,14 @@ def main(argv):
     # Opened from the Windows menu: keep the window open, even after a crash,
     # so the user can read what happened.
     try:
-        return cmd_sanitize(argv)
+        code = cmd_sanitize(argv)
+    except SystemExit as e:  # a wrong option
+        code = e.code
     except Exception:
         import traceback
 
         traceback.print_exc()
-        return 1
-    finally:
+        code = 1
+    if code not in [128 + number for number in STOP_SIGNALS]:  # after a stop signal, just end
         _wait_for_enter()
+    return code

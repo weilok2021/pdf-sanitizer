@@ -82,7 +82,7 @@ class InterruptTest(unittest.TestCase):
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
             self.fail("the tool was still running 60 seconds after the signal")
-        self.assertEqual(proc.returncode, 130)
+        self.assertEqual(proc.returncode, 128 + signal_number)
         self.assertIn(b"Stopped.", output)
         self.assertNotIn(b"Traceback", output)
         self.assertEqual(os.listdir(proc.out_dir), [])
@@ -95,6 +95,14 @@ class InterruptTest(unittest.TestCase):
     def test_closing_the_window_stops_even_a_hijacked_reader(self):
         # It once left the reader's container running with nothing to stop it.
         self.check_clean_stop(self.start("-c", HIJACKED), signal.SIGHUP)
+
+    def test_kill_ends_a_run_that_would_wait_for_enter(self):
+        # It once stayed at "Press Enter", and ignored every later kill too.
+        keyboard, terminal = os.openpty()
+        self.addCleanup(os.close, keyboard)
+        self.addCleanup(os.close, terminal)
+        proc = self.start("-c", HIJACKED, "--pause", stdin=terminal)
+        self.check_clean_stop(proc, signal.SIGTERM)
 
     def test_nohup_run_outlives_the_terminal(self):
         proc = self.start("-c", HIJACKED, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
