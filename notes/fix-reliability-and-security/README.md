@@ -78,6 +78,10 @@ Two findings, both right. A third problem turned up while fixing the first. Each
 |---|---|---|
 | When the server that starts the OCR workers died, the whole document failed instead of one page losing its text | Reproduced by killing the server: "OCR failed on page 1", or a traceback. Its stop score was the same as a worker's, so Linux could pick it. | The server's score is 900, and each worker sets its own to 1000. A worker that ended in an unknown way (255), or never started, only costs its page the text. |
 | A worker over its 60 seconds kept running when its server was gone | Reproduced. `Process.kill()` does nothing once multiprocessing has noted the worker as ended. | The worker is stopped by its process id. |
-| A hijacked reader could promise 5,000 pages and get almost 14 hours | Reproduced with a made-up reader. | The limit grows with the pages that arrived, not with the number promised. |
+| A hijacked reader could promise 5,000 pages and get almost 14 hours | Reproduced with a made-up reader. | At most 6 hours. See below. |
 
-Loose ends: A hijacked reader that really sends thousands of tiny pages still earns the longer time. A document over 360 pages now stops at one hour if its first pages take more than 10 seconds each on average, even when the rest would be fast. `--max-time` gets it through.
+### The time limit needed a second fix
+
+A third review looked at these fixes, and found the time limit a bad trade. Counting only the pages that arrived could stop a real 2,000-page book after an hour if it began with slow scans, and a hijacked reader still got 13.9 hours by sending 4,999 tiny pages first. The limit follows the promised page count again, but never goes over 6 hours without `--max-time`. At 4 seconds a page, the most pages allowed (5,000) take 5.6 hours.
+
+Loose end: A hijacked reader can still get those 6 hours by promising enough pages.

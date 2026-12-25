@@ -42,6 +42,8 @@ KILLED = 137
 OWNER_LABEL = "pdf-sanitizer.owner"
 CHUNK = 1024 * 1024
 STDERR_CAP = 64 * 1024
+# Seconds. The longest total time limit that a document gets without --max-time.
+MAX_AUTO_TIME = 6 * 3600
 
 
 class SanitizeError(Exception):
@@ -280,12 +282,12 @@ class Stage:
 
 
 def time_limit(pages):
-    """Seconds a document may take in all, once this many pages have arrived, when the user sets no limit.
+    """Seconds that a document of this many pages may take in all, when the user sets no limit.
 
     An hour, or 10 seconds a page if that is more. A slow laptop needs about 4.
-    Count only pages that arrived: a hijacked reader can promise any number.
+    Never more than 6 hours: a hijacked reader can claim any number of pages.
     """
-    return max(3600, 10 * pages)
+    return min(max(3600, 10 * pages), MAX_AUTO_TIME)
 
 
 class Watchdog:
@@ -468,7 +470,7 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
 
     def page_done(number, pages):
         if not max_time:
-            watchdog.max_time = time_limit(number)
+            watchdog.max_time = time_limit(pages)
         if on_page:
             on_page(number, pages)
 

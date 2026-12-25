@@ -41,7 +41,7 @@ options:
   --lang CODE         OCR language (default: eng; only eng is installed)
   --timeout SECONDS   stop when nothing happens for this long (default: 300)
   --max-time MINUTES  stop when one document takes longer than this
-                      (default: 60, and more for a document over 360 pages)
+                      (default: 60, or up to 360 for a document over 360 pages)
   --force             replace a safe copy that already exists
 
 The menu entries add --from-windows (the files are Windows paths) and

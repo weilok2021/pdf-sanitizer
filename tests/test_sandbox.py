@@ -501,19 +501,19 @@ class CompromisedRendererTest(unittest.TestCase):
             subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         self.assertEqual(left, [])
 
-    def test_time_limit_follows_the_pages_received_not_the_pages_promised(self):
-        # The reader promises 5000 pages, sends two, then only looks busy.
+    def test_time_limit_follows_the_page_count(self):
+        # The reader sends one page, then only looks busy.
         code = (
             "import sys, time; w = sys.stdout.buffer\n"
-            "w.write(b'BCP1' + (5000).to_bytes(4, 'big') + ((1).to_bytes(4, 'big') * 2 + bytes(3)) * 2)\n"
+            "w.write(b'BCP1' + (9).to_bytes(4, 'big') + (1).to_bytes(4, 'big') * 2 + bytes(3))\n"
             "w.write((10000).to_bytes(4, 'big') * 2)\n"
-            "for _ in range(20): w.write(bytes(2 ** 20)); w.flush(); time.sleep(1)"
+            "while True: w.write(bytes(2 ** 20)); w.flush(); time.sleep(1)"
         )
         asked = []
-        limit = lambda pages: asked.append(pages) or (6 if pages == 2 else 3600)  # noqa: E731
+        limit = lambda pages: asked.append(pages) or (3600 if pages == 1 else 6)  # noqa: E731
         with mock.patch.object(sandbox, "time_limit", limit), self.assertRaises(sandbox.SanitizeError) as caught:
             self.run_with_renderer(code)
-        self.assertEqual(asked, [1, 1, 2])
+        self.assertEqual(asked, [1, 9])
         self.assertIn("more than 0.1 minutes", str(caught.exception))
 
     def test_pages_without_ocr_are_packed_in_memory(self):
@@ -593,6 +593,9 @@ class ImageContentTest(unittest.TestCase):
 class TimeLimitTest(unittest.TestCase):
     def test_long_documents_get_more_time(self):
         self.assertEqual([sandbox.time_limit(pages) for pages in (1, 360, 2000)], [3600, 3600, 20000])
+
+    def test_a_claimed_page_count_cannot_buy_more_than_six_hours(self):
+        self.assertEqual(sandbox.time_limit(sandbox.protocol.MAX_PAGES), 6 * 3600)
 
 
 class LeftoversTest(unittest.TestCase):
