@@ -10,6 +10,7 @@ through stdout. Nothing else crosses the boundary.
 
 import hashlib
 import os
+import platform
 import secrets
 import subprocess
 import threading
@@ -37,7 +38,7 @@ PIDS = "128"
 OCR_LANGUAGES = ("eng",)
 # A container killed with SIGKILL exits with 137. Docker's memory limit does that.
 KILLED = 137
-# Marks each container with the process that started it, as "<pid namespace>-<pid>".
+# Marks each container with the process that started it: see _owner().
 OWNER_LABEL = "pdf-sanitizer.owner"
 CHUNK = 1024 * 1024
 STDERR_CAP = 64 * 1024
@@ -116,16 +117,21 @@ def remove_old_images(current):
     return old
 
 
-def _pid_namespace():
-    """Tells this WSL distro's process ids apart from another's: they share one Docker."""
+def _home():
+    """Where a process id means something: this computer, since it started, and this WSL distro.
+
+    Several distros share one Docker, and so can several computers. The same
+    process id there is another process.
+    """
     try:
-        return os.stat("/proc/self/ns/pid").st_ino
-    except OSError:
-        return 0  # macOS
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        return f"{boot}/{os.stat('/proc/self/ns/pid').st_ino}"
+    except OSError:  # macOS
+        return platform.node()
 
 
 def _owner(pid):
-    return f"{_pid_namespace()}-{pid}"
+    return f"{_home()}/{pid}"
 
 
 def _is_running(pid):
@@ -160,8 +166,8 @@ def _remove_leftovers():
     left = []
     for line in listing.stdout.splitlines():
         container, _, owner = line.partition(" ")
-        namespace, _, pid = owner.partition("-")
-        if namespace == str(_pid_namespace()) and pid.isdecimal() and not _is_running(int(pid)):
+        home, _, pid = owner.rpartition("/")
+        if home == _home() and pid.isdecimal() and not _is_running(int(pid)):
             left.append(container)
     if left:
         subprocess.run(["docker", "rm", "-f", *left], capture_output=True, timeout=60)

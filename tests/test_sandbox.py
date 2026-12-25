@@ -515,6 +515,18 @@ class LeftoversTest(unittest.TestCase):
         self.assertEqual(self.remove(gone), ["abc"])
         self.assertEqual(self.remove(gone, subprocess.TimeoutExpired("docker", 60)), [])
 
+    def test_containers_of_another_computer_or_distro_stay(self):
+        home, pid = sandbox._home(), 2 ** 22 + 1  # above the highest process id
+        boot, namespace = home.split("/")
+        listing = (
+            f"mine {home}/{pid}\n"
+            f"running {home}/{os.getpid()}\n"
+            f"computer 00000000-0000-0000-0000-000000000000/{namespace}/{pid}\n"
+            f"distro {boot}/1/{pid}\n"
+            f"strange {pid}\n"
+        )
+        self.assertEqual(self.remove(listing), ["mine"])
+
 
 class LanguageTest(unittest.TestCase):
     def test_sanitize_refuses_a_language_that_is_not_installed(self):
