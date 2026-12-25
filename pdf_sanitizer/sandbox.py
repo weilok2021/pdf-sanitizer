@@ -280,9 +280,10 @@ class Stage:
 
 
 def time_limit(pages):
-    """Seconds that a document of this many pages may take in all, when the user sets no limit.
+    """Seconds a document may take in all, once this many pages have arrived, when the user sets no limit.
 
     An hour, or 10 seconds a page if that is more. A slow laptop needs about 4.
+    Count only pages that arrived: a hijacked reader can promise any number.
     """
     return max(3600, 10 * pages)
 
@@ -467,7 +468,7 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
 
     def page_done(number, pages):
         if not max_time:
-            watchdog.max_time = time_limit(pages)
+            watchdog.max_time = time_limit(number)
         if on_page:
             on_page(number, pages)
 

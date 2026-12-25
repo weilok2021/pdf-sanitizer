@@ -69,3 +69,15 @@ Measured with OCR on, 2 GB limit:
 The last one is the worst case, and failed before. Its copy is 471 MB, from a 12 MB file: noise does not compress.
 
 Loose ends: About 50 large pages of pure noise would reach the one-hour limit, at 73 s each. `--no-ocr` or a higher `--max-time` gets them through. Dependabot only starts once this is on the default branch on GitHub, and there is no CI to test its pull requests. Run `setup` and the tests before merging one.
+
+## Second code review (2026-12-25)
+
+Two findings, both right. A third problem turned up while fixing the first. Each fix has a test that failed on the code before it.
+
+| Finding | Check | Fix |
+|---|---|---|
+| When the server that starts the OCR workers died, the whole document failed instead of one page losing its text | Reproduced by killing the server: "OCR failed on page 1", or a traceback. Its stop score was the same as a worker's, so Linux could pick it. | The server's score is 900, and each worker sets its own to 1000. A worker that ended in an unknown way (255), or never started, only costs its page the text. |
+| A worker over its 60 seconds kept running when its server was gone | Reproduced. `Process.kill()` does nothing once multiprocessing has noted the worker as ended. | The worker is stopped by its process id. |
+| A hijacked reader could promise 5,000 pages and get almost 14 hours | Reproduced with a made-up reader. | The limit grows with the pages that arrived, not with the number promised. |
+
+Loose ends: A hijacked reader that really sends thousands of tiny pages still earns the longer time. A document over 360 pages now stops at one hour if its first pages take more than 10 seconds each on average, even when the rest would be fast. `--max-time` gets it through.
