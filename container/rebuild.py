@@ -20,6 +20,7 @@ import time
 import zlib
 from collections import deque
 from dataclasses import dataclass
+from multiprocessing import forkserver
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -39,6 +40,7 @@ MAX_IN_FLIGHT = 192 * 1024 * 1024
 # lossless: JPEG makes them bigger, and blurs the letters.
 JPEG_QUALITY = 90
 JPEG_MIN_GAIN = 3
+CHUNK = 1024 * 1024
 
 
 def fail(message):
@@ -72,8 +74,13 @@ def page_pixmap(width, height, samples, gray):
 def photo_jpeg(pix):
     """Return the page as JPEG if that is much smaller than lossless, else None."""
     jpeg = pix.tobytes("jpg", jpg_quality=JPEG_QUALITY)
-    if len(jpeg) * JPEG_MIN_GAIN < len(zlib.compress(pix.samples_mv, 1)):
-        return jpeg
+    # Only the lossless size matters, so count it and keep none of the data.
+    packer, size = zlib.compressobj(1), 0
+    pixels = pix.samples_mv
+    for start in range(0, len(pixels), CHUNK):
+        size += len(packer.compress(pixels[start : start + CHUNK]))
+        if size > len(jpeg) * JPEG_MIN_GAIN:
+            return jpeg
     return None
 
 
@@ -119,7 +126,9 @@ def add_image_page(out, width, height, samples, dpi):
     if jpeg is not None:
         page.insert_image(page.rect, stream=jpeg)
     else:
-        page.insert_image(page.rect, pixmap=pix)
+        xref = page.insert_image(page.rect, pixmap=pix)
+        # Pack it now. Otherwise every page stays in memory at its full size until the end.
+        out.update_stream(xref, pix.samples, compress=True)
 
 
 def append_pdf(out, one_page):
@@ -127,19 +136,36 @@ def append_pdf(out, one_page):
         out.insert_pdf(src)
 
 
-def ocr_worker(results, *page):
+def ocr_worker(pipe, width, height, dpi, language):
     """The whole life of a worker process: OCR one page, send it and end.
 
     With one process per page, all its memory is given back, and a page that
     is too much for OCR takes nothing else down with it.
     """
+    pipe.send_bytes(ocr_page(width, height, pipe.recv_bytes(), dpi, language))
+
+
+def start_worker_server():
+    """Return the context that starts workers.
+
+    If the container runs out of memory, Linux must stop a worker, not this
+    process. A worker takes over the setting from the server that starts it,
+    so set it here while the server starts, and then take it back.
+    """
+    context = multiprocessing.get_context("forkserver")
+    context.set_forkserver_preload(["pymupdf"])  # load it once, not once per page
+    set_first_to_stop(1000)
+    forkserver.ensure_running()
+    set_first_to_stop(0)
+    return context
+
+
+def set_first_to_stop(score):
     try:
-        # If the container runs out of memory, stop this process, not the main one.
         with open("/proc/self/oom_score_adj", "w") as f:
-            f.write("1000")
+            f.write(str(score))
     except OSError:
         pass
-    results.send_bytes(ocr_page(*page))
 
 
 @dataclass
@@ -151,31 +177,35 @@ class Job:
     height: int
     samples: bytes  # kept, in case the page must go on without OCR
     process: multiprocessing.Process
-    results: object  # the end of the pipe where the finished page arrives
+    pipe: object  # pixels go in, the finished page comes out
     deadline: float
 
 
 def start_job(context, number, width, height, samples, dpi, language):
-    results, sender = context.Pipe(duplex=False)
-    process = context.Process(target=ocr_worker, args=(sender, width, height, samples, dpi, language), daemon=True)
+    pipe, worker_end = context.Pipe()
+    process = context.Process(target=ocr_worker, args=(worker_end, width, height, dpi, language), daemon=True)
     process.start()
-    sender.close()  # so that a worker that dies ends the pipe
-    return Job(number, width, height, samples, process, results, time.monotonic() + OCR_SECONDS)
+    worker_end.close()  # so that a worker that dies ends the pipe
+    try:
+        pipe.send_bytes(samples)
+    except OSError:
+        pass  # the worker died; finish_job sees that too
+    return Job(number, width, height, samples, process, pipe, time.monotonic() + OCR_SECONDS)
 
 
 def finish_job(job):
     """Wait for the page. Return it as a one-page PDF, or None if it was too much for OCR."""
     page = None
-    in_time = job.results.poll(max(0, job.deadline - time.monotonic()))
+    in_time = job.pipe.poll(max(0, job.deadline - time.monotonic()))
     if in_time:
         try:
-            page = job.results.recv_bytes()
+            page = job.pipe.recv_bytes()
         except (EOFError, OSError):
             pass  # the worker died
     else:
         job.process.kill()
     job.process.join()
-    job.results.close()
+    job.pipe.close()
     if page is None and in_time and job.process.exitcode >= 0:
         # It was not killed: OCR itself is broken, which would fail on every page.
         fail(f"OCR failed on page {job.number}")
@@ -185,8 +215,7 @@ def finish_job(job):
 def build_with_ocr(inp, out, pages, dpi, language):
     """Add every page to out. Return the numbers of the pages that have no OCR text."""
     workers = worker_count()
-    context = multiprocessing.get_context("forkserver")
-    context.set_forkserver_preload(["pymupdf"])  # load it once, not once per page
+    context = start_worker_server()
     pending = deque()  # jobs, in page order
     in_flight = 0
     without_text = []
@@ -203,7 +232,7 @@ def build_with_ocr(inp, out, pages, dpi, language):
         in_flight -= len(job.samples)
 
     def busy():
-        return sum(not job.results.poll() for job in pending)
+        return sum(not job.pipe.poll() for job in pending)
 
     for number in range(1, pages + 1):
         width, height = protocol.read_page_size(inp)
@@ -217,6 +246,7 @@ def build_with_ocr(inp, out, pages, dpi, language):
         samples = protocol.read_exact(inp, size)
         pending.append(start_job(context, number, width, height, samples, dpi, language))
         in_flight += size
+        del samples  # the job holds them, and lets go when the page is done
     protocol.expect_end(inp)
     while pending:
         finish_oldest()
@@ -234,6 +264,34 @@ def build_without_ocr(inp, out, pages, dpi):
         samples = protocol.read_exact(inp, protocol.page_bytes(width, height))
         add_image_page(out, width, height, samples, dpi)
     protocol.expect_end(inp)
+
+
+class PipeFile:
+    """stdout, as the kind of file that PyMuPDF saves to.
+
+    out.tobytes() would build the finished PDF next to the pages it is made
+    of, and so needs twice the memory.
+    """
+
+    def __init__(self, pipe):
+        self.pipe = pipe
+        self.written = 0
+
+    def write(self, data):
+        self.pipe.write(data)
+        self.written += len(data)
+        return len(data)
+
+    def tell(self):
+        return self.written
+
+    def seek(self, *_):
+        raise OSError("a pipe cannot seek")
+
+
+def write_pdf(out, pipe):
+    out.save(PipeFile(pipe), garbage=3, deflate=True)
+    pipe.flush()
 
 
 def main():
@@ -258,8 +316,7 @@ def main():
     except protocol.StreamError as e:
         fail(f"bad pixel stream: {e}")
 
-    stdout.write(out.tobytes(garbage=3, deflate=True))
-    stdout.flush()
+    write_pdf(out, stdout)
     if without_text:
         # The host looks for this line. It comes last, after Tesseract's own messages.
         print(f"{protocol.NO_TEXT_NOTE}{page_list(without_text)}", file=sys.stderr)

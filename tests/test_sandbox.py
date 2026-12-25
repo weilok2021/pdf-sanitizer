@@ -289,6 +289,36 @@ class SanitizeTest(unittest.TestCase):
         self.assertEqual((outcome.pages_without_text, report["pages"]), ("1", 2))
         self.assertIn("Page 2 line 1", report["text"])
 
+    def test_finished_pdf_is_not_held_in_memory_twice(self):
+        # Twelve grainy photos once got through OCR, and failed at the very last step.
+        info = probe(
+            "import json, os, resource, sys\n"
+            "sys.path.insert(0, '/app')\n"
+            "import pymupdf, rebuild\n"
+            "used = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024\n"
+            "jpeg = pymupdf.Pixmap(pymupdf.csRGB, 3000, 3000, os.urandom(27000000), 0).tobytes('jpg')\n"
+            "out = pymupdf.open()\n"
+            "for i in range(20):\n"
+            "    page = out.new_page(); page.insert_image(page.rect, stream=jpeg + bytes([i]))\n"
+            "before = used()\n"
+            "rebuild.write_pdf(out, open('/dev/null', 'wb'))\n"
+            "print(json.dumps({'size': 20 * len(jpeg), 'extra': used() - before}))"
+        )
+        self.assertLess(info["extra"], info["size"] / 4)
+
+    def test_running_out_of_memory_stops_a_worker_first(self):
+        info = probe(
+            "import json, os, sys\n"
+            "sys.path.insert(0, '/app')\n"
+            "import rebuild\n"
+            "if __name__ == '__main__':\n"
+            "    rebuild.start_worker_server()\n"
+            "    server = rebuild.forkserver._forkserver._forkserver_pid\n"
+            "    score = lambda pid: int(open(f'/proc/{pid}/oom_score_adj').read())\n"
+            "    print(json.dumps({'main': score(os.getpid()), 'workers': score(server)}))"
+        )
+        self.assertEqual(info, {"main": 0, "workers": 1000})
+
     def test_text_pages_stay_lossless(self):
         path = self.write("risky.pdf", fixtures.risky_pdf())
         for ocr in (True, False):
@@ -313,10 +343,10 @@ class CompromisedRendererTest(unittest.TestCase):
         with open(self.book, "wb") as f:
             f.write(fixtures.risky_pdf())
 
-    def run_with_renderer(self, code, **limits):
+    def run_with_renderer(self, code, **options):
         fake = lambda kind, dpi: ["python", "-I", "-c", code]  # noqa: E731
         with mock.patch.object(sandbox, "render_argv", fake):
-            return sandbox.sanitize(self.book, io.BytesIO(), "pdf", **{"timeout": 120, **limits})
+            return sandbox.sanitize(self.book, io.BytesIO(), "pdf", **{"timeout": 120, **options})
 
     def test_warning_from_docker_does_not_make_a_document_look_damaged(self):
         code = (
@@ -422,6 +452,16 @@ class CompromisedRendererTest(unittest.TestCase):
             self.run_with_renderer(code)
         self.assertEqual(asked, [1, 9])
         self.assertIn("more than 0.1 minutes", str(caught.exception))
+
+    def test_pages_without_ocr_are_packed_in_memory(self):
+        # 20 plain colour pages of 27 MB each. All differ, or they are stored only once.
+        code = (
+            "import sys; w = sys.stdout.buffer\n"
+            "w.write(b'BCP1' + (20).to_bytes(4, 'big'))\n"
+            "for i in range(20): w.write((3000).to_bytes(4, 'big') * 2 + bytes([i, 0, 99]) * 9000000)"
+        )
+        with mock.patch.object(sandbox, "MEMORY", "350m"):
+            self.assertEqual(self.run_with_renderer(code, ocr=False).pages, 20)
 
     def test_out_of_memory_says_so(self):
         code = "x = bytearray(3 * 1024 ** 3)"  # more than the 2 GB limit
