@@ -240,10 +240,16 @@ def _stop_like_ctrl_c(*_):
     raise KeyboardInterrupt
 
 
+def _catch_stop_signals():
+    for number in STOP_SIGNALS:
+        # `nohup` ignores SIGHUP on purpose, so that the run outlives the terminal.
+        if signal.getsignal(number) != signal.SIG_IGN:
+            signal.signal(number, _stop_like_ctrl_c)
+
+
 def cmd_sanitize(argv):
     args = _parse_sanitize(argv)
-    for number in STOP_SIGNALS:
-        signal.signal(number, _stop_like_ctrl_c)
+    _catch_stop_signals()
     if args.out_dir and not Path(args.out_dir).is_dir():
         _say(f"The folder {safe(args.out_dir)} does not exist.")
         return 1

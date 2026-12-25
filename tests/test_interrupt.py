@@ -53,13 +53,13 @@ class InterruptTest(unittest.TestCase):
         with open(self.book, "wb") as f:
             f.write(fixtures.long_pdf(80))
 
-    def start(self, *command):
+    def start(self, *command, **options):
         """Start a run and wait until both of its sandboxes are up."""
         # A terminal signals the whole process group, docker clients included.
         out_dir = tempfile.mkdtemp(dir=self.dir.name)
         proc = subprocess.Popen(
             [sys.executable, "-I", *command, "-o", out_dir, self.book],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, **options,
         )
         proc.out_dir = out_dir
         self.addCleanup(proc.stdout.close)
@@ -95,6 +95,14 @@ class InterruptTest(unittest.TestCase):
     def test_closing_the_window_stops_even_a_hijacked_reader(self):
         # It once left the reader's container running with nothing to stop it.
         self.check_clean_stop(self.start("-c", HIJACKED), signal.SIGHUP)
+
+    def test_nohup_run_outlives_the_terminal(self):
+        proc = self.start("-c", HIJACKED, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        os.killpg(proc.pid, signal.SIGHUP)
+        time.sleep(3)
+        self.assertIsNone(proc.poll(), "it stopped with the terminal")
+        self.assertEqual(len(sandbox_containers(proc.pid)), 2)
+        self.check_clean_stop(proc, signal.SIGINT)
 
     def test_next_run_removes_what_a_crash_left_behind(self):
         crashed = self.start("-c", HIJACKED)
