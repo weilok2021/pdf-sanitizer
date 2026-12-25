@@ -110,6 +110,10 @@ def _pid_namespace():
         return 0  # macOS
 
 
+def _owner(pid):
+    return f"{_pid_namespace()}-{pid}"
+
+
 def _is_running(pid):
     try:
         os.kill(pid, 0)
@@ -123,12 +127,21 @@ def _is_running(pid):
 def remove_leftovers():
     """Remove containers whose pdf-sanitizer is gone, for example after a crash.
 
-    Return how many. Containers of a run that is still going stay.
+    Return how many. Containers of a run that is still going stay. If Docker
+    does not answer in time, leave them for the next run: this is only tidying
+    up, and must not keep a document from being sanitized.
     """
+    try:
+        return _remove_leftovers()
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+
+
+def _remove_leftovers():
     listing = subprocess.run(
         ["docker", "ps", "-a", "--filter", f"label={OWNER_LABEL}",
          "--format", '{{.ID}} {{.Label "' + OWNER_LABEL + '"}}'],
-        capture_output=True, text=True,
+        capture_output=True, text=True, timeout=30,
     )
     left = []
     for line in listing.stdout.splitlines():
@@ -148,7 +161,7 @@ def sandbox_command(name, tag, argv):
         "--rm", "-i",
         "--pull", "never",  # never fetch an image with this name from the internet
         "--name", name,
-        "--label", f"{OWNER_LABEL}={_pid_namespace()}-{os.getpid()}",
+        "--label", f"{OWNER_LABEL}={_owner(os.getpid())}",
         "--network", "none",
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",

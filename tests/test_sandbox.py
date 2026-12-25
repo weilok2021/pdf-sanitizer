@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -379,7 +380,8 @@ class CompromisedRendererTest(unittest.TestCase):
         # Docker finished creating it after the clean-up had already looked, or
         # after a signal had ended the docker client.
         stages = []
-        for number in (None, signal.SIGINT, signal.SIGTERM):
+
+        def stop_early(number):
             for step in range(8):
                 stage = sandbox.Stage("race", TAG, ["python", "-I", "-c", "import time; time.sleep(60)"])
                 stages.append(stage)
@@ -388,6 +390,9 @@ class CompromisedRendererTest(unittest.TestCase):
                     stage.proc.send_signal(number)
                     time.sleep(0.3)
                 stage.close()
+
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(stop_early, (None, signal.SIGINT, signal.SIGTERM)))
         time.sleep(2)
         left = [stage.name for stage in stages if container_exists(stage.name)]
         for name in left:
@@ -429,6 +434,30 @@ class ImageContentTest(unittest.TestCase):
             "print(json.dumps(sorted(d.metadata['Name'].lower() for d in distributions())))"
         )
         self.assertEqual(info, ["pip", "pymupdf"])
+
+
+class LeftoversTest(unittest.TestCase):
+    """remove_leftovers() against a made-up Docker."""
+
+    def remove(self, listing, rm_error=None):
+        removed = []
+
+        def run(command, **_):
+            if command[:2] == ["docker", "ps"]:
+                return mock.Mock(stdout=listing)
+            if rm_error:
+                raise rm_error
+            removed.extend(command[3:])
+
+        with mock.patch.object(sandbox.subprocess, "run", run):
+            sandbox.remove_leftovers()
+        return removed
+
+    def test_docker_that_does_not_answer_does_not_stop_the_run(self):
+        # The error once ended every later run before it started.
+        gone = f"abc {sandbox._owner(2 ** 22 + 1)}\n"
+        self.assertEqual(self.remove(gone), ["abc"])
+        self.assertEqual(self.remove(gone, subprocess.TimeoutExpired("docker", 60)), [])
 
 
 class LanguageTest(unittest.TestCase):
