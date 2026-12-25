@@ -6,7 +6,7 @@
 #   rebuild.py  turns those pixels into a new PDF and adds OCR text
 #
 # Build it with:  ./pdf-sanitizer setup
-FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017
 
 # The upgrade brings in security fixes newer than the base image. `setup`
 # builds without Docker's cache, so running it again fetches the latest ones.
