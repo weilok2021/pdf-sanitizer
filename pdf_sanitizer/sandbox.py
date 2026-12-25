@@ -193,13 +193,14 @@ class Stage:
         return safe_log(bytes(self._stderr))
 
     def ended(self):
-        """True when the container has ended by itself.
+        """True when the container has surely ended by itself.
 
-        A negative code means that the docker client was killed. Its container
-        may still run.
+        A code below 125 comes from the program in the container. A negative
+        one, or 128 and more, can also mean that a signal ended the docker
+        client while Docker was still creating the container.
         """
         code = self.proc.poll()
-        return code is not None and code >= 0
+        return code is not None and (0 <= code < 125 or code == KILLED)
 
     def kill(self):
         """Stop the container. Safe to call twice, and from two threads.
@@ -399,7 +400,11 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
         check_language(language)
     tag = image_tag()
     render = Stage("render", tag, render_argv(kind, dpi))
-    rebuild = Stage("rebuild", tag, rebuild_argv(dpi, ocr, language))
+    try:
+        rebuild = Stage("rebuild", tag, rebuild_argv(dpi, ocr, language))
+    except BaseException:  # Ctrl+C too
+        render.close()
+        raise
     stages = (render, rebuild)
 
     def kill_all():

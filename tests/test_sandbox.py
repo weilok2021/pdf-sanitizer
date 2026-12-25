@@ -10,6 +10,7 @@ import io
 import json
 import os
 import secrets
+import signal
 import subprocess
 import tempfile
 import time
@@ -375,13 +376,18 @@ class CompromisedRendererTest(unittest.TestCase):
         self.assertGreater(time.monotonic() - started, 14)
 
     def test_stopping_while_docker_still_creates_the_container_leaves_none(self):
-        # Docker finished creating it after the clean-up had already looked.
+        # Docker finished creating it after the clean-up had already looked, or
+        # after a signal had ended the docker client.
         stages = []
-        for step in range(12):
-            stage = sandbox.Stage("race", TAG, ["python", "-I", "-c", "import time; time.sleep(60)"])
-            stages.append(stage)
-            time.sleep(step * 0.02)
-            stage.close()
+        for number in (None, signal.SIGINT, signal.SIGTERM):
+            for step in range(8):
+                stage = sandbox.Stage("race", TAG, ["python", "-I", "-c", "import time; time.sleep(60)"])
+                stages.append(stage)
+                time.sleep(step * 0.03)
+                if number:
+                    stage.proc.send_signal(number)
+                    time.sleep(0.3)
+                stage.close()
         time.sleep(2)
         left = [stage.name for stage in stages if container_exists(stage.name)]
         for name in left:
