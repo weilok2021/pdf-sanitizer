@@ -1,5 +1,9 @@
 # Right-click menu on Windows
 
+The [README](../README.md#right-click-on-windows) has the full setup, starting from a computer without WSL or Docker.
+
+![Right-click a document, choose Open with, then pdf-sanitizer. A window shows the progress, and invoice.safe.pdf appears next to the original.](../assets/right-click.svg)
+
 From inside WSL, in the `pdf-sanitizer` folder:
 
 ```

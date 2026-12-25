@@ -1,68 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 290" width="960" height="290" role="img" aria-label="How pdf-sanitizer works: your document is opened in a sealed box, every page becomes a picture, and a safe PDF comes out">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 432" width="880" height="432" role="img" aria-label="How pdf-sanitizer works: it checks the file, opens it in a sealed container, inspects the pixels that come out, and builds a new PDF in a second container">
   <style>
-    .t { font: 700 19px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; }
-    .s { font: 400 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #475569; }
-    .n { font: 700 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #ffffff; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 14px; fill: #0f172a; }
+    .big { font-size: 28px; font-weight: 800; fill: #ffffff; }
+    .h { font-size: 17px; font-weight: 700; }
+    .b { font-weight: 700; }
+    .w { fill: #ffffff; }
+    .s { font-size: 13px; fill: #475569; }
+    .l { font-size: 13px; fill: #b6c8f5; }
+    .m { font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: 11.5px; fill: #e2e8f0; white-space: pre; }
   </style>
-  <rect x="1" y="1" width="958" height="288" rx="18" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
-
-  <!-- arrows -->
-  <g fill="none" stroke="#94a3b8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M212 110 H268 M256 98 L268 110 L256 122"/>
-    <path d="M452 110 H508 M496 98 L508 110 L496 122"/>
-    <path d="M692 110 H748 M736 98 L748 110 L736 122"/>
-  </g>
-
-  <!-- 1: your document, might be risky -->
-  <g transform="translate(120 0)">
-    <path d="M-34 52 H12 L36 76 V160 a6 6 0 0 1 -6 6 H-34 a6 6 0 0 1 -6 -6 V58 a6 6 0 0 1 6 -6 Z" fill="#ffffff" stroke="#334155" stroke-width="3"/>
-    <path d="M12 52 V70 a6 6 0 0 0 6 6 H36" fill="none" stroke="#334155" stroke-width="3"/>
-    <rect x="-26" y="90" width="44" height="6" rx="3" fill="#cbd5e1"/>
-    <rect x="-26" y="104" width="36" height="6" rx="3" fill="#cbd5e1"/>
-    <rect x="-26" y="118" width="26" height="6" rx="3" fill="#cbd5e1"/>
-    <circle cx="32" cy="156" r="20" fill="#ef4444" stroke="#f8fafc" stroke-width="4"/>
-    <path d="M32 145 V159" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
-    <circle cx="32" cy="167" r="3" fill="#ffffff"/>
-  </g>
-  <text class="t" x="120" y="214" text-anchor="middle">Your document</text>
-  <text class="s" x="120" y="240" text-anchor="middle">a PDF or ebook that might hide</text>
-  <text class="s" x="120" y="260" text-anchor="middle">scripts, links or attachments</text>
-
-  <!-- 2: sealed box -->
-  <g transform="translate(360 0)">
-    <rect x="-52" y="58" width="104" height="104" rx="16" fill="#1e3a8a"/>
-    <rect x="-52" y="58" width="104" height="104" rx="16" fill="none" stroke="#3b82f6" stroke-width="3" stroke-dasharray="8 6"/>
-    <path d="M-14 104 V92 a14 14 0 0 1 28 0 V104" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
-    <rect x="-24" y="102" width="48" height="38" rx="6" fill="#ffffff"/>
-    <circle cx="0" cy="118" r="5" fill="#1e3a8a"/>
-    <rect x="-2" y="118" width="4" height="12" rx="2" fill="#1e3a8a"/>
-  </g>
-  <text class="t" x="360" y="214" text-anchor="middle">Opened in a sealed box</text>
-  <text class="s" x="360" y="240" text-anchor="middle">no internet, and it can't</text>
-  <text class="s" x="360" y="260" text-anchor="middle">see your other files</text>
-
-  <!-- 3: pages become pictures -->
-  <g transform="translate(600 0)">
-    <rect x="-36" y="56" width="80" height="100" rx="8" fill="#e2e8f0" stroke="#94a3b8" stroke-width="3"/>
-    <rect x="-46" y="66" width="80" height="100" rx="8" fill="#ffffff" stroke="#334155" stroke-width="3"/>
-    <circle cx="-22" cy="92" r="9" fill="#f59e0b"/>
-    <path d="M-38 152 L-14 120 L2 138 L12 126 L28 152 Z" fill="#60a5fa"/>
-  </g>
-  <text class="t" x="600" y="214" text-anchor="middle">Pages become pictures</text>
-  <text class="s" x="600" y="240" text-anchor="middle">a picture can't carry</text>
-  <text class="s" x="600" y="260" text-anchor="middle">hidden code</text>
-
-  <!-- 4: safe pdf -->
-  <g transform="translate(840 0)">
-    <path d="M-34 52 H12 L36 76 V160 a6 6 0 0 1 -6 6 H-34 a6 6 0 0 1 -6 -6 V58 a6 6 0 0 1 6 -6 Z" fill="#ffffff" stroke="#334155" stroke-width="3"/>
-    <path d="M12 52 V70 a6 6 0 0 0 6 6 H36" fill="none" stroke="#334155" stroke-width="3"/>
-    <rect x="-26" y="90" width="44" height="6" rx="3" fill="#cbd5e1"/>
-    <rect x="-26" y="104" width="36" height="6" rx="3" fill="#cbd5e1"/>
-    <rect x="-26" y="118" width="26" height="6" rx="3" fill="#cbd5e1"/>
-    <circle cx="32" cy="156" r="20" fill="#22c55e" stroke="#f8fafc" stroke-width="4"/>
-    <path d="M23 156 l6 6 l11 -12" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  </g>
-  <text class="t" x="840" y="214" text-anchor="middle">A safe PDF</text>
-  <text class="s" x="840" y="240" text-anchor="middle">with the text made</text>
-  <text class="s" x="840" y="260" text-anchor="middle">searchable again</text>
+  <rect width="880" height="432" rx="16" fill="#1d4ed8"/>
+  <text x="28" y="54" class="big">Every page becomes a picture,</text>
+  <text x="28" y="88" class="big">and anything hidden stays behind</text>
+  <rect x="28" y="120" width="197" height="284" rx="12" fill="#dbe7ff"/>
+  <g transform="translate(46 142)"><path d="M42 8h42l20 20v68H42z" fill="#fff" stroke="#0f172a" stroke-width="3"/><path d="M84 8v20h20" fill="none" stroke="#0f172a" stroke-width="3"/><path d="M54 42h34M54 56h24M54 70h18" stroke="#94a3b8" stroke-width="5"/><circle cx="100" cy="64" r="20" fill="#dbe7ff" stroke="#1d4ed8" stroke-width="6"/><path d="M115 79l17 17" stroke="#1d4ed8" stroke-width="9" stroke-linecap="round"/></g>
+  <text x="46" y="282" class="h">1. Check the file</text>
+  <text x="46" y="302" class="s">On your computer</text>
+  <text x="46" y="332">Looks at the name and</text>
+  <text x="46" y="352">first bytes to see what</text>
+  <text x="46" y="372">the file really is</text>
+  <rect x="237" y="120" width="197" height="284" rx="12" fill="#0f1b3d"/>
+  <rect x="243" y="126" width="185" height="272" rx="8" fill="none" stroke="#7da2ff" stroke-width="2" stroke-dasharray="7 6"/>
+  <g transform="translate(255 142)"><path d="M14 14h40l16 16v62H14z" fill="#fff"/><path d="M26 42h30M26 54h22" stroke="#94a3b8" stroke-width="5"/><path d="M26 74h28" stroke="#ff6b6b" stroke-width="7"/><path d="M80 53h20m-7-7 7 7-7 7" fill="none" stroke="#fff" stroke-width="3"/><path d="M110 20h40v66h-40z" fill="#7da2ff"/><circle cx="123" cy="36" r="6" fill="#fff"/><path d="M110 78l14-20 9 11 6-7 11 16v8h-40z" fill="#1d4ed8"/></g>
+  <text x="255" y="282" class="h w">2. Open it sealed</text>
+  <text x="255" y="302" class="l">Container, no internet</text>
+  <text x="255" y="332" class="w">Draws each page as a</text>
+  <text x="255" y="352" class="w">picture, where it can't</text>
+  <text x="255" y="372" class="w">see your files</text>
+  <rect x="446" y="120" width="197" height="284" rx="12" fill="#dbe7ff"/>
+  <g transform="translate(464 142)"><path d="M76 4h8v28h-8zM76 72h8v28h-8z" fill="#0f172a"/><g fill="#1d4ed8"><path d="M20 34h10v10H20zM44 34h10v10H44zM32 47h10v10H32zM56 47h10v10H56zM20 60h10v10H20zM44 60h10v10H44zM75 47h10v10H75z"/><path d="M96 34h10v10H96zM120 34h10v10h-10zM108 47h10v10h-10zM132 47h10v10h-10zM96 60h10v10H96zM120 60h10v10h-10z"/></g></g>
+  <text x="464" y="282" class="h">3. Inspect</text>
+  <text x="464" y="302" class="s">On your computer</text>
+  <text x="464" y="332">Lets only page sizes and</text>
+  <text x="464" y="352">coloured dots through,</text>
+  <text x="464" y="372">and stops anything odd</text>
+  <rect x="655" y="120" width="197" height="284" rx="12" fill="#0f1b3d"/>
+  <rect x="661" y="126" width="185" height="272" rx="8" fill="none" stroke="#7da2ff" stroke-width="2" stroke-dasharray="7 6"/>
+  <g transform="translate(673 142)"><path d="M44 8h46l20 20v68H44z" fill="#fff"/><path d="M56 40h40M56 53h30M56 66h22" stroke="#7da2ff" stroke-width="5"/><circle cx="110" cy="78" r="20" fill="#4ade80" stroke="#0f1b3d" stroke-width="5"/><path d="M100 78l7 7 13-14" fill="none" stroke="#0f1b3d" stroke-width="5"/></g>
+  <text x="673" y="282" class="h w">4. Build a new PDF</text>
+  <text x="673" y="302" class="l">Second container</text>
+  <text x="673" y="332" class="w">Makes a PDF from the</text>
+  <text x="673" y="352" class="w">pictures, and adds the</text>
+  <text x="673" y="372" class="w">words back for search</text>
 </svg>

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 452" width="880" height="452" role="img" aria-label="Right-click a document in File Explorer, choose Open with, then pdf-sanitizer. A window shows the progress. The safe copy, invoice.safe.pdf, appears next to the original.">
+  <style>
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 14px; fill: #0f172a; }
+    .big { font-size: 28px; font-weight: 800; fill: #ffffff; }
+    .h { font-size: 17px; font-weight: 700; }
+    .b { font-weight: 700; }
+    .w { fill: #ffffff; }
+    .s { font-size: 13px; fill: #475569; }
+    .l { font-size: 13px; fill: #b6c8f5; }
+    .m { font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: 11.5px; fill: #e2e8f0; white-space: pre; }
+  </style>
+  <rect width="880" height="452" rx="16" fill="#dbe7ff"/>
+  <text x="28" y="42" class="h">1. Right-click it, choose Open with</text>
+  <text x="478" y="42" class="h">2. Wait for it to finish</text>
+  <text x="478" y="296" class="h">3. Open the safe copy</text>
+  <rect x="28" y="60" width="418" height="364" rx="10" fill="#fff" stroke="#a9bfec"/>
+  <path d="M28 96h418" stroke="#dbe3f3"/>
+  <text x="46" y="83" class="b">Downloads</text>
+  <rect x="36" y="106" width="402" height="32" rx="4" fill="#cfe0ff"/>
+  <path d="M48 112h10l5 5v15h-15z" fill="#fff" stroke="#64748b"/><path d="M50 122h11v6h-11z" fill="#e4002b"/>
+  <text x="74" y="127">invoice.pdf</text>
+  <rect x="72" y="150" width="176" height="220" rx="8" fill="#fff" stroke="#94a3b8"/>
+  <rect x="78" y="190" width="164" height="32" rx="5" fill="#cfe0ff"/>
+  <text x="92" y="176">Open</text>
+  <text x="92" y="211" class="b">Open with</text>
+  <text x="92" y="246">Share</text>
+  <text x="92" y="281">Copy as path</text>
+  <text x="92" y="316">Properties</text>
+  <text x="92" y="351">Show more options</text>
+  <path d="M226 201l5 5-5 5" fill="none" stroke="#0f172a" stroke-width="1.6"/>
+  <rect x="252" y="186" width="180" height="118" rx="8" fill="#fff" stroke="#94a3b8"/>
+  <rect x="258" y="192" width="168" height="34" rx="5" fill="#1d4ed8"/>
+  <text x="296" y="214" class="b w">pdf-sanitizer</text>
+  <path d="M270 199h9l5 5v15h-14z" fill="#fff"/><path d="M272 211l3 3 6-6" fill="none" stroke="#16a34a" stroke-width="2.2"/>
+  <text x="296" y="250">Your PDF app</text>
+  <path d="M269 235h10l5 5v15h-15z" fill="#fff" stroke="#64748b"/><path d="M271 245h11v6h-11z" fill="#94a3b8"/>
+  <text x="270" y="286">Choose another app</text>
+  <rect x="478" y="60" width="374" height="196" rx="10" fill="#0f172a"/>
+  <path d="M478 86v-16a10 10 0 0 1 10-10h354a10 10 0 0 1 10 10v16z" fill="#1e293b"/>
+  <path d="M832 69l8 8m0-8l-8 8M808 73h9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="490" y="108" class="m" xml:space="preserve">C:\Users\you\Downloads\invoice.pdf: PDF document</text>
+  <text x="490" y="126" class="m" xml:space="preserve" style="fill: #94a3b8">  Real document. It can be sanitized.</text>
+  <text x="490" y="144" class="m" xml:space="preserve" style="fill: #4ade80">  Safe copy: C:\Users\you\Downloads\invoice.safe.pdf</text>
+  <text x="490" y="162" class="m" xml:space="preserve" style="fill: #4ade80">  (3 pages, 0.3 MB, 7 s)</text>
+  <text x="490" y="198" class="m" xml:space="preserve">1 of 1 sanitized.</text>
+  <text x="490" y="234" class="m" xml:space="preserve">Press Enter to close this window.</text>
+  <rect x="478" y="314" width="374" height="110" rx="10" fill="#fff" stroke="#a9bfec"/>
+  <path d="M494 328h10l5 5v15h-15z" fill="#fff" stroke="#64748b"/><path d="M496 338h11v6h-11z" fill="#e4002b"/>
+  <text x="520" y="343">invoice.pdf</text>
+  <text x="836" y="343" class="s" text-anchor="end">the original, delete it</text>
+  <rect x="486" y="362" width="358" height="46" rx="6" fill="#4ade80"/>
+  <path d="M494 375h10l5 5v15h-15z" fill="#fff" stroke="#64748b"/><path d="M496 385h11v6h-11z" fill="#16a34a"/>
+  <text x="520" y="390" class="b">invoice.safe.pdf</text>
+  <text x="836" y="390" class="b" text-anchor="end">open this one</text>
+</svg>
