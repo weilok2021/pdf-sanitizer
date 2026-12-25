@@ -259,6 +259,14 @@ class Stage:
                 pass
 
 
+def time_limit(pages):
+    """Seconds that a document of this many pages may take in all, when the user sets no limit.
+
+    An hour, or 10 seconds a page if that is more. A slow laptop needs about 4.
+    """
+    return max(3600, 10 * pages)
+
+
 class Watchdog:
     """Kill the stages when no data has moved for `timeout` seconds, or when
     the whole document takes more than `max_time` seconds.
@@ -404,9 +412,10 @@ def rebuild_argv(dpi, ocr, language):
     return ["python", "-I", "/app/rebuild.py", str(dpi), "ocr" if ocr else "no-ocr", language]
 
 
-def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeout=300, max_time=3600, on_page=None):
+def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeout=300, max_time=None, on_page=None):
     """Turn the document at src_path into a safe PDF written to out_file.
 
+    max_time is in seconds. Without it, time_limit() sets the limit.
     Return an Outcome. Raise SanitizeError on any failure.
     """
     if ocr:
@@ -434,7 +443,14 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
         if watchdog.reason:
             raise SanitizeError(watchdog.reason)
 
-    watchdog = Watchdog(timeout, max_time, kill_all)
+    watchdog = Watchdog(timeout, max_time or time_limit(1), kill_all)
+
+    def page_done(number, pages):
+        if not max_time:
+            watchdog.max_time = time_limit(pages)
+        if on_page:
+            on_page(number, pages)
+
     feeder = threading.Thread(target=_feed, args=(src_path, render, watchdog, failures, kill_all), daemon=True)
     sink = threading.Thread(target=_sink, args=(rebuild, out_file, watchdog, failures, kill_all), daemon=True)
     feeder.start()
@@ -442,7 +458,7 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
 
     try:
         try:
-            outcome = relay(render.proc.stdout, rebuild.proc.stdin, on_page, watchdog.touch)
+            outcome = relay(render.proc.stdout, rebuild.proc.stdin, page_done, watchdog.touch)
             rebuild.proc.stdin.close()
         except protocol.StreamError as e:
             check_failures()

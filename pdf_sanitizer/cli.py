@@ -40,7 +40,8 @@ options:
   --no-ocr            skip OCR; faster, but the text is not searchable
   --lang CODE         OCR language (default: eng; only eng is installed)
   --timeout SECONDS   stop when nothing happens for this long (default: 300)
-  --max-time MINUTES  stop when one document takes longer than this (default: 60)
+  --max-time MINUTES  stop when one document takes longer than this
+                      (default: 60, and more for a document over 360 pages)
   --force             replace a safe copy that already exists
 
 The menu entries add --from-windows (the files are Windows paths) and
@@ -56,7 +57,7 @@ def _parse_sanitize(argv):
     parser.add_argument("--no-ocr", action="store_true")
     parser.add_argument("--lang", default="eng")
     parser.add_argument("--timeout", type=int, default=300)
-    parser.add_argument("--max-time", type=int, default=60)
+    parser.add_argument("--max-time", type=int)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--from-windows", action="store_true")
     parser.add_argument("--pause", action="store_true")
@@ -65,7 +66,7 @@ def _parse_sanitize(argv):
         parser.error("--dpi must be between 72 and 300")
     if args.timeout < 10:
         parser.error("--timeout must be at least 10 seconds")
-    if args.max_time < 1:
+    if args.max_time is not None and args.max_time < 1:
         parser.error("--max-time must be at least 1 minute")
     try:
         sandbox.check_language(args.lang)  # sanitize() checks again; this says it before any work
@@ -199,7 +200,7 @@ def _sanitize_one(path, args, made):
             outcome = sandbox.sanitize(
                 str(src), out_file, verdict.kind,
                 dpi=args.dpi, ocr=not args.no_ocr, language=args.lang,
-                timeout=args.timeout, max_time=args.max_time * 60, on_page=progress.page,
+                timeout=args.timeout, max_time=args.max_time and args.max_time * 60, on_page=progress.page,
             )
         with open(part, "rb") as f:
             if f.read(5) != b"%PDF-":

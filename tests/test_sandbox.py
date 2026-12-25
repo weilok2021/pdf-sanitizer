@@ -408,6 +408,21 @@ class CompromisedRendererTest(unittest.TestCase):
             subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         self.assertEqual(left, [])
 
+    def test_time_limit_follows_the_page_count(self):
+        # The reader sends one page, then only looks busy.
+        code = (
+            "import sys, time; w = sys.stdout.buffer\n"
+            "w.write(b'BCP1' + (9).to_bytes(4, 'big') + (1).to_bytes(4, 'big') * 2 + bytes(3))\n"
+            "w.write((10000).to_bytes(4, 'big') * 2)\n"
+            "while True: w.write(bytes(2 ** 20)); w.flush(); time.sleep(1)"
+        )
+        asked = []
+        limit = lambda pages: asked.append(pages) or (3600 if pages == 1 else 6)  # noqa: E731
+        with mock.patch.object(sandbox, "time_limit", limit), self.assertRaises(sandbox.SanitizeError) as caught:
+            self.run_with_renderer(code)
+        self.assertEqual(asked, [1, 9])
+        self.assertIn("more than 0.1 minutes", str(caught.exception))
+
     def test_out_of_memory_says_so(self):
         code = "x = bytearray(3 * 1024 ** 3)"  # more than the 2 GB limit
         with self.assertRaises(sandbox.SanitizeError) as caught:
@@ -443,6 +458,11 @@ class ImageContentTest(unittest.TestCase):
             "print(json.dumps(sorted(d.metadata['Name'].lower() for d in distributions())))"
         )
         self.assertEqual(info, ["pip", "pymupdf"])
+
+
+class TimeLimitTest(unittest.TestCase):
+    def test_long_documents_get_more_time(self):
+        self.assertEqual([sandbox.time_limit(pages) for pages in (1, 360, 2000)], [3600, 3600, 20000])
 
 
 class LeftoversTest(unittest.TestCase):
