@@ -32,12 +32,12 @@ Branch `fix/reliability-and-security`. A review of the whole repo tried attacks 
 
 ## Code review of this branch (2026-12-25)
 
-A review by another agent reported 11 findings. All were right. Each was checked before fixing, and each fix has its own commit. New tests for 2, 4, 5 and 6 were run on the code before the fix, and failed there.
+A review by another agent reported 11 findings. All were right. Each was checked before fixing, and each fix has its own commit (finding 1 has two). New tests for 1, 2, 4, 5 and 6 were run on the code before the fix, and failed there.
 
 | # | Finding | Check | Fix |
 |---|---|---|---|
 | 5 | A crafted EPUB used gigabytes on the host, even with `check` | Worse than reported: a file under 1 KB used 800 MB. `zf.read()` unpacks the whole entry before it looks at the size. | Read 100 bytes. Refuse methods other than stored and deflate for that entry. |
-| 1 | Grainy photos with OCR ran out of memory, and showed a traceback | Traceback reproduced with an 800 MB limit. At 2 GB, one page of pure noise kept OCR busy for over 3 minutes. | One OCR process per page, with a 60-second limit. A page that is too slow or too big keeps its picture and loses its text, and the tool names it. |
+| 1 | Grainy photos with OCR ran out of memory, and showed a traceback | Traceback reproduced with an 800 MB limit. At 2 GB, one page of pure noise kept OCR busy for over 3 minutes. | One OCR process per page, with a 60-second limit. A page that is too slow or too big keeps its picture and loses its text, and the tool names it. See below for the second half. |
 | 2 | Stopping a run as it starts left a container | Reproduced: 9 of 30 starts. The docker client ends with 130 or 143, which looked like a normal end. | Only codes below 125, and 137, count as ended. |
 | 3 | A clean-up that timed out ended every later run | Reproduced with a made-up Docker. | It is caught, and left for the next run. |
 | 4 | `nohup` runs stopped with the terminal | Reproduced. | A signal that is already ignored stays ignored. |
@@ -48,6 +48,24 @@ A review by another agent reported 11 findings. All were right. Each was checked
 | 10 | Two computers on one Docker server could remove each other's containers | From the code. | The owner label also holds the boot id. |
 | 11 | `setup` alone never updates PyMuPDF | Right, and `git pull` only helps when someone changes the pinned version. | Dependabot, and the reminder names both steps. |
 
-Measured after the change: 60 text pages take the same time as before (27 to 28 s, two runs each), and the copy is identical in size. Two pages of pure noise at the largest size stay inside the 2 GB limit.
+### Finding 1 needed a second fix
 
-Loose ends: Dependabot only starts once this is on the default branch on GitHub, and there is no CI to test its pull requests. Run `setup` and the tests before merging one.
+The first fix passed with two photos and still failed with twelve. Pages kept without OCR stayed in memory unpacked, about 150 MB each, so the main process itself ran out at page 9. Four changes, all in `rebuild.py`:
+
+- Each page without OCR is packed as soon as it is added. This is the one that mattered: 40 MB a page instead of 150.
+- The finished PDF goes out in pieces. `tobytes()` built it a second time in memory: 1,627 MB against 925 MB in a trial with 12 large pages.
+- A worker is marked as the first to stop when memory runs out from the moment it starts, not a little later.
+- Fewer copies of the pixels: the lossless size is only counted, and the pixels go to the worker through the pipe.
+
+Measured with OCR on, 2 GB limit:
+
+| Document | Time | Peak memory |
+|---|---|---|
+| 60 text pages | 21 s (18 to 28 s before, depending on what else ran), and the copy has the same size | 479 MB |
+| 12 grainy A4 pages | 3 s | 566 MB |
+| 12 realistic large photos | 69 s (90 s before) | 918 MB |
+| 12 large photos of pure noise, through the real tool | 874 s; every page without searchable text | 1,915 MB |
+
+The last one is the worst case, and failed before. Its copy is 471 MB, from a 12 MB file: noise does not compress.
+
+Loose ends: About 50 large pages of pure noise would reach the one-hour limit, at 73 s each. `--no-ocr` or a higher `--max-time` gets them through. Dependabot only starts once this is on the default branch on GitHub, and there is no CI to test its pull requests. Run `setup` and the tests before merging one.
