@@ -284,7 +284,7 @@ def _sanitize_all(args):
 
     age = sandbox.image_age_days(sandbox.image_tag())
     if age is not None and age > IMAGE_MAX_AGE:
-        _say(f"The sandbox is {age} days old. To get security updates, run: pdf-sanitizer setup\n")
+        _say(f"The sandbox is {age} days old. To get security updates, run git pull in its folder, then: pdf-sanitizer setup\n")
 
     sandbox.remove_leftovers()
     results = []

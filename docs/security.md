@@ -6,10 +6,10 @@ pdf-sanitizer does what security people call Content Disarm and Reconstruction (
 
 1. **File-type check (host).** `pdf_sanitizer/filetype.py` reads the first bytes of the file to tell what it really is, and checks the name for tricks. For a ZIP-based file such as an EPUB, it also reads the list of files inside, up to a size limit. Anything that isn't a supported document is refused here, before any reader touches it.
 2. **Render (container 1).** `container/render.py` opens the document with PyMuPDF and writes each page out as raw pixels. This is the only code that opens the untrusted document.
-3. **Check (host).** `pdf_sanitizer/sandbox.py` reads the pixel stream. It rejects a page whose size is malformed or too large, and stops both containers if nothing arrives before the timeout, or if the whole document takes longer than `--max-time` (60 minutes by default). The stream format lives in `pdf_sanitizer/protocol.py`.
+3. **Check (host).** `pdf_sanitizer/sandbox.py` reads the pixel stream. It rejects a page whose size is malformed or too large, and stops both containers if nothing arrives before the timeout, or if the whole document takes too long: an hour, or 10 seconds a page for very long documents. `--max-time` sets another limit. The stream format lives in `pdf_sanitizer/protocol.py`.
 4. **Rebuild (container 2).** `container/rebuild.py` turns the pixels into PDF pages and runs OCR on them.
 
-Both containers run with `--network none`, a read-only file system, every Linux capability dropped, `no-new-privileges`, an unprivileged user, a 2 GB memory limit, a 128-process limit and no host folders mounted. The image tag is a hash of the container files, so changing the container code forces a fresh `setup`. PyMuPDF is the only added Python package, and it is pinned by hash. `setup` downloads the latest Debian security updates every time.
+Both containers run with `--network none`, a read-only file system, every Linux capability dropped, `no-new-privileges`, an unprivileged user, a 2 GB memory limit, a 128-process limit and no host folders mounted. The image tag is a hash of the container files, so changing the container code forces a fresh `setup`. PyMuPDF is the only added Python package, and it is pinned by hash. `setup` downloads the latest Debian security updates every time. Dependabot opens a pull request when PyMuPDF or the base image has a newer version.
 
 The `pdf-sanitizer` launcher runs Python in isolated mode, so a planted `.py` file in your Downloads folder can't be imported.
 
@@ -37,5 +37,6 @@ The original file. It stays on your disk. Delete it once you've checked the copy
 
 - A page picture is at most 10,000 pixels on its longest side. A page longer than that at your `--dpi` (an A0 poster at `--dpi 300`, or a 1.7 m banner at the default 150) is drawn at lower sharpness, so it comes out physically smaller in the copy. Nothing on it is lost.
 - Container 2 holds the whole copy in memory, up to 2 GB. A very large copy fails with an out-of-memory message.
+- OCR gets one minute per page, and only the memory that is left. A page that needs more, such as a very grainy photo, is kept as a picture without searchable text, and the tool names it.
 - Photo pages are stored as JPEG at quality 90, which loses a little detail. Text pages stay lossless.
 - A document whose pages all come out blank is treated as a failure, because it usually means the reader couldn't really read the file.

@@ -29,3 +29,25 @@ Branch `fix/reliability-and-security`. A review of the whole repo tried attacks 
 - No gVisor yet, no CI, no version numbers.
 - FB2 and CBZ are still untested on real files.
 - Docker Engine without Docker Desktop should work, but is not tested.
+
+## Code review of this branch (2026-12-25)
+
+A review by another agent reported 11 findings. All were right. Each was checked before fixing, and each fix has its own commit. New tests for 2, 4, 5 and 6 were run on the code before the fix, and failed there.
+
+| # | Finding | Check | Fix |
+|---|---|---|---|
+| 5 | A crafted EPUB used gigabytes on the host, even with `check` | Worse than reported: a file under 1 KB used 800 MB. `zf.read()` unpacks the whole entry before it looks at the size. | Read 100 bytes. Refuse methods other than stored and deflate for that entry. |
+| 1 | Grainy photos with OCR ran out of memory, and showed a traceback | Traceback reproduced with an 800 MB limit. At 2 GB, one page of pure noise kept OCR busy for over 3 minutes. | One OCR process per page, with a 60-second limit. A page that is too slow or too big keeps its picture and loses its text, and the tool names it. |
+| 2 | Stopping a run as it starts left a container | Reproduced: 9 of 30 starts. The docker client ends with 130 or 143, which looked like a normal end. | Only codes below 125, and 137, count as ended. |
+| 3 | A clean-up that timed out ended every later run | Reproduced with a made-up Docker. | It is caught, and left for the next run. |
+| 4 | `nohup` runs stopped with the terminal | Reproduced. | A signal that is already ignored stays ignored. |
+| 6 | With `--pause`, `kill` was ignored | Reproduced. | A stop signal ends the run without waiting. The exit code is now 128 plus the signal's number. |
+| 7 | Docker's own warnings made documents look damaged | Reproduced with a made-up warning. | Only lines from MuPDF count. |
+| 8 | An hour is too short for a very long book on a slow laptop | Estimated from the speed findings in the v1 notes: 43 minutes for 2,000 pages on 4 cores. | An hour, or 10 seconds a page. |
+| 9 | `setup` could leave the replaced image behind | From the code. This PC uses the newer image store, which does not. Tested only with a made-up Docker. | The replaced image is removed by its id. |
+| 10 | Two computers on one Docker server could remove each other's containers | From the code. | The owner label also holds the boot id. |
+| 11 | `setup` alone never updates PyMuPDF | Right, and `git pull` only helps when someone changes the pinned version. | Dependabot, and the reminder names both steps. |
+
+Measured after the change: 60 text pages take the same time as before (27 to 28 s, two runs each), and the copy is identical in size. Two pages of pure noise at the largest size stay inside the 2 GB limit.
+
+Loose ends: Dependabot only starts once this is on the default branch on GitHub, and there is no CI to test its pull requests. Run `setup` and the tests before merging one.
