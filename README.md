@@ -26,7 +26,7 @@ cd pdf-sanitizer
 ./pdf-sanitizer setup
 ```
 
-`setup` builds the sandbox image. It is the only step that needs the internet.
+`setup` builds the sandbox image. It is the only step that needs the internet. About once a month, run `git pull` and then `setup` again to get security updates: `setup` fetches the latest ones for the system, and `git pull` brings a newer PDF reader when there is one. The tool reminds you when the image is over 30 days old. Keep Docker itself up to date too, because it is the wall between a bad document and your computer.
 
 On Windows, run it inside WSL with Docker Desktop's WSL integration turned on. Your Downloads folder is at `/mnt/c/Users/<you>/Downloads`.
 
@@ -48,7 +48,9 @@ pdf-sanitizer invoice.pdf             # writes invoice.safe.pdf next to it
 pdf-sanitizer -o ~/Safe *.pdf *.epub  # many files, saved to another folder
 ```
 
-Run `pdf-sanitizer --help` for the options: picture sharpness (`--dpi`), skipping OCR (`--no-ocr`), the timeout, and so on. Ctrl+C stops a run and cleans up its containers and any half-written file.
+Run `pdf-sanitizer --help` for the options: picture sharpness (`--dpi`), skipping OCR (`--no-ocr`), the time limits, and so on. Ctrl+C, or closing the window, stops a run and cleans up its containers and any half-written file.
+
+If the original is damaged, you still get a copy, with a warning that names any pages that came out blank. A page that is too much for OCR, such as a very grainy photo, stays in the copy as a picture you can't search, and the tool names it too.
 
 OCR is the slow part. A 100-page EPUB takes about a minute on a 12-core PC, and `--no-ocr` is about five times faster. The safe copy is usually several times bigger than the original.
 
@@ -72,7 +74,7 @@ python3 -m unittest discover -s tests -t .
 
 The tests in `tests/test_sandbox.py` need Docker and a built sandbox. They check the container's restrictions, run a PDF and an EPUB packed with scripts, links, attachments and forms through the tool and confirm none of it survives, and feed the host a fake hijacked reader that sends oversized pages, terminal escape codes, or nothing at all.
 
-`container/render.py` is the only code that ever reads the untrusted file.
+`container/render.py` is the only code that opens the untrusted document. The host reads just enough to tell what the file is: its first bytes and, for a ZIP-based file such as an EPUB, the list of files inside.
 
 ## License
 

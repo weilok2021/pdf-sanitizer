@@ -38,6 +38,10 @@ class OptionTest(unittest.TestCase):
     def test_installed_language_is_accepted(self):
         self.assertEqual(cli._parse_sanitize(["--lang", "eng", "book.pdf"]).lang, "eng")
 
+    def test_time_limits_have_a_minimum(self):
+        self.assertIn("--timeout must be", self.parse_error(["--timeout", "9", "book.pdf"]))
+        self.assertIn("--max-time must be", self.parse_error(["--max-time", "0", "book.pdf"]))
+
 
 class ReportTest(unittest.TestCase):
     def report(self, path):
@@ -81,6 +85,20 @@ class OtherErrorTest(unittest.TestCase):
             self.assertEqual(os.listdir(work), ["book.pdf"])  # no .part file left
         self.assertIn("Failed: Too many open files", stdout.getvalue())
         self.assertNotIn("could not write", stdout.getvalue())
+
+
+class CopyWarningTest(unittest.TestCase):
+    def test_complete_copy_has_no_warnings(self):
+        self.assertEqual(cli._copy_warnings(sandbox.Outcome(3, [])), [])
+
+    def test_blank_pages_and_reader_problems_are_named(self):
+        blank, problem = cli._copy_warnings(sandbox.Outcome(40, list(range(1, 13)), ["zlib error"]))
+        self.assertIn("1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more", blank)
+        self.assertIn("zlib error", problem)
+
+    def test_pages_without_searchable_text_are_named(self):
+        (warning,) = cli._copy_warnings(sandbox.Outcome(9, [], pages_without_text="3, 5"))
+        self.assertIn("these pages: 3, 5.", warning)
 
 
 class FakeTerminal(io.StringIO):

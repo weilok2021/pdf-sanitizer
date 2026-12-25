@@ -48,6 +48,7 @@ def main():
         fail("usage: render.py <pdf|epub|mobi|fb2|cbz> <dpi>")
     kind = sys.argv[1]
     dpi = int(sys.argv[2])
+    out = protocol.take_stdout()
 
     data = sys.stdin.buffer.read(MAX_INPUT + 1)
     if len(data) > MAX_INPUT:
@@ -67,7 +68,6 @@ def main():
     if not 1 <= pages <= protocol.MAX_PAGES:
         fail(f"the document has {pages} pages; the limit is 1 to {protocol.MAX_PAGES}")
 
-    out = sys.stdout.buffer
     out.write(protocol.pack_header(pages))
     for number in range(pages):
         try:

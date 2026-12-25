@@ -6,13 +6,17 @@
 #   rebuild.py  turns those pixels into a new PDF and adds OCR text
 #
 # Build it with:  ./pdf-sanitizer setup
-FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
+# The upgrade brings in security fixes newer than the base image. `setup`
+# builds without Docker's cache, so running it again fetches the latest ones.
 RUN apt-get update \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends tesseract-ocr-eng \
  && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir --root-user-action=ignore PyMuPDF==2.1
+COPY container/requirements.txt /app/
+RUN pip install --no-cache-dir --root-user-action=ignore --no-deps --require-hashes -r /app/requirements.txt
 
 # OMP_THREAD_LIMIT=1: OCR runs one worker process per page, so each
 # worker must stay on one thread.

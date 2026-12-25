@@ -10,11 +10,13 @@ through stdout. Nothing else crosses the boundary.
 
 import hashlib
 import os
+import platform
 import secrets
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import protocol
@@ -25,6 +27,7 @@ IMAGE_REPO = "pdf-sanitizer-sandbox"
 # The image tag is a hash of these files, so a code change forces a rebuild.
 IMAGE_FILES = (
     "container/Dockerfile",
+    "container/requirements.txt",
     "container/render.py",
     "container/rebuild.py",
     "pdf_sanitizer/protocol.py",
@@ -35,8 +38,12 @@ PIDS = "128"
 OCR_LANGUAGES = ("eng",)
 # A container killed with SIGKILL exits with 137. Docker's memory limit does that.
 KILLED = 137
+# Marks each container with the process that started it: see _owner().
+OWNER_LABEL = "pdf-sanitizer.owner"
 CHUNK = 1024 * 1024
 STDERR_CAP = 64 * 1024
+# Seconds. The longest total time limit that a document gets without --max-time.
+MAX_AUTO_TIME = 6 * 3600
 
 
 class SanitizeError(Exception):
@@ -63,10 +70,41 @@ def image_exists(tag):
     return result.returncode == 0
 
 
+def image_age_days(tag):
+    """How many days ago the image was built, or None if that cannot be read."""
+    result = subprocess.run(
+        ["docker", "image", "inspect", tag, "--format", "{{.Created}}"], capture_output=True, text=True
+    )
+    try:
+        # Only the part up to the seconds: Python 3.10 cannot read nanoseconds.
+        created = datetime.strptime(result.stdout.strip()[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    return (datetime.now(timezone.utc) - created.replace(tzinfo=timezone.utc)).days
+
+
+def _image_id(tag):
+    result = subprocess.run(
+        ["docker", "image", "inspect", tag, "--format", "{{.Id}}"], capture_output=True, text=True
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
 def build_image(tag):
-    """Build the sandbox image. This is the only step that uses the network."""
-    command = ["docker", "build", "-t", tag, "-f", str(ROOT / "container" / "Dockerfile"), str(ROOT)]
-    return subprocess.run(command).returncode == 0
+    """Build the sandbox image. This is the only step that uses the network.
+
+    --no-cache: Docker would otherwise reuse old downloads, and running setup
+    again would bring no security updates.
+    """
+    command = ["docker", "build", "--no-cache", "-t", tag, "-f", str(ROOT / "container" / "Dockerfile"), str(ROOT)]
+    before = _image_id(tag)
+    if subprocess.run(command).returncode != 0:
+        return False
+    if before and before != _image_id(tag):
+        # The new image took over the name. Docker's older image store keeps
+        # the old one without a name, and it takes hundreds of megabytes.
+        subprocess.run(["docker", "image", "rm", before], capture_output=True)
+    return True
 
 
 def remove_old_images(current):
@@ -81,6 +119,63 @@ def remove_old_images(current):
     return old
 
 
+def _home():
+    """Where a process id means something: this computer, since it started, and this WSL distro.
+
+    Several distros share one Docker, and so can several computers. The same
+    process id there is another process.
+    """
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        return f"{boot}/{os.stat('/proc/self/ns/pid').st_ino}"
+    except OSError:  # macOS
+        return platform.node()
+
+
+def _owner(pid):
+    return f"{_home()}/{pid}"
+
+
+def _is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass  # it runs, but belongs to another user
+    return True
+
+
+def remove_leftovers():
+    """Remove containers whose pdf-sanitizer is gone, for example after a crash.
+
+    Return how many. Containers of a run that is still going stay. If Docker
+    does not answer in time, leave them for the next run: this is only tidying
+    up, and must not keep a document from being sanitized.
+    """
+    try:
+        return _remove_leftovers()
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+
+
+def _remove_leftovers():
+    listing = subprocess.run(
+        ["docker", "ps", "-a", "--filter", f"label={OWNER_LABEL}",
+         "--format", '{{.ID}} {{.Label "' + OWNER_LABEL + '"}}'],
+        capture_output=True, text=True, timeout=30,
+    )
+    left = []
+    for line in listing.stdout.splitlines():
+        container, _, owner = line.partition(" ")
+        home, _, pid = owner.rpartition("/")
+        if home == _home() and pid.isdecimal() and not _is_running(int(pid)):
+            left.append(container)
+    if left:
+        subprocess.run(["docker", "rm", "-f", *left], capture_output=True, timeout=60)
+    return len(left)
+
+
 def sandbox_command(name, tag, argv):
     """The docker run command for one locked-down stage."""
     return [
@@ -88,6 +183,7 @@ def sandbox_command(name, tag, argv):
         "--rm", "-i",
         "--pull", "never",  # never fetch an image with this name from the internet
         "--name", name,
+        "--label", f"{OWNER_LABEL}={_owner(os.getpid())}",
         "--network", "none",
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
@@ -115,6 +211,8 @@ class Stage:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
+        self._kill_lock = threading.Lock()
+        self._killed = False
         self._stderr = bytearray()
         self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self._stderr_thread.start()
@@ -129,19 +227,39 @@ class Stage:
         self._stderr_thread.join(timeout=5)
         return safe_log(bytes(self._stderr))
 
+    def ended(self):
+        """True when the container has surely ended by itself.
+
+        A code below 125 comes from the program in the container. A negative
+        one, or 128 and more, can also mean that a signal ended the docker
+        client while Docker was still creating the container.
+        """
+        code = self.proc.poll()
+        return code is not None and (0 <= code < 125 or code == KILLED)
+
     def kill(self):
-        """Stop the container.
+        """Stop the container. Safe to call twice, and from two threads.
 
         Kill the docker client first. While the client is stuck handing us
         output that we no longer read, Docker cannot remove the container,
         and `docker rm -f` would wait forever.
         """
-        if self.proc.poll() is None:
-            self.proc.kill()
-        try:
-            subprocess.run(["docker", "rm", "-f", self.name], capture_output=True, timeout=30)
-        except subprocess.TimeoutExpired:
-            pass
+        with self._kill_lock:
+            if self._killed:
+                return
+            if self.proc.poll() is None:
+                self.proc.kill()
+            # Docker may still be creating the container. It then is not there
+            # to remove yet, so look again a little later.
+            for _ in range(4):
+                try:
+                    removed = subprocess.run(["docker", "rm", "-f", self.name], capture_output=True, timeout=30)
+                except subprocess.TimeoutExpired:
+                    break
+                if self.name.encode() in removed.stdout:
+                    break
+                time.sleep(0.5)
+            self._killed = True
 
     def wait(self, timeout=None):
         try:
@@ -152,7 +270,7 @@ class Stage:
 
     def close(self):
         """Stop the stage if it still runs, and release its pipes."""
-        if self.proc.poll() is None:
+        if not self.ended():
             self.kill()
         self.proc.wait()
         self._stderr_thread.join(timeout=5)
@@ -163,14 +281,29 @@ class Stage:
                 pass
 
 
-class Watchdog:
-    """Kill the stages when no data has moved for `timeout` seconds."""
+def time_limit(pages):
+    """Seconds that a document of this many pages may take in all, when the user sets no limit.
 
-    def __init__(self, timeout, on_expire):
+    An hour, or 10 seconds a page if that is more. A slow laptop needs about 4.
+    Never more than 6 hours: a hijacked reader can claim any number of pages.
+    """
+    return min(max(3600, 10 * pages), MAX_AUTO_TIME)
+
+
+class Watchdog:
+    """Kill the stages when no data has moved for `timeout` seconds, or when
+    the whole document takes more than `max_time` seconds.
+
+    The second limit is for a hijacked reader that keeps sending a little
+    data: for the first limit, it would look busy for ever.
+    """
+
+    def __init__(self, timeout, max_time, on_expire):
         self.timeout = timeout
+        self.max_time = max_time
         self.on_expire = on_expire
-        self.fired = False
-        self._last = time.monotonic()
+        self.reason = None  # why it stopped the stages, once it has
+        self._started = self._last = time.monotonic()
         self._stop = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -182,8 +315,12 @@ class Watchdog:
 
     def _run(self):
         while not self._stop.wait(1):
-            if time.monotonic() - self._last > self.timeout:
-                self.fired = True
+            now = time.monotonic()
+            if now - self._last > self.timeout:
+                self.reason = f"Stopped: nothing happened for {self.timeout} seconds."
+            elif now - self._started > self.max_time:
+                self.reason = f"Stopped: it took more than {self.max_time / 60:g} minutes. --max-time allows more."
+            if self.reason:
                 self.on_expire()
                 return
 
@@ -191,19 +328,21 @@ class Watchdog:
 @dataclass
 class Outcome:
     pages: int
-    blank_pages: int  # pages that are pure white
+    blank_pages: list[int]  # the numbers of the pages that are pure white
+    reader_notes: list[str] = field(default_factory=list)  # problems the reader met, safe to print
+    pages_without_text: str = ""  # pages that were too much for OCR, such as "3, 5"
 
 
 def relay(src, dst, on_page=None, touch=None):
     """Copy a pixel stream from src to dst, checking every number.
 
     The host writes a fresh header and fresh page sizes from the checked
-    values. It copies only the pixel bytes as they are. It also counts pure
+    values. It copies only the pixel bytes as they are. It also notes pure
     white pages, so a document the sandbox could not really read is caught.
     """
     pages = protocol.read_header(src)
     dst.write(protocol.pack_header(pages))
-    blank_pages = 0
+    blank_pages = []
     for number in range(1, pages + 1):
         width, height = protocol.read_page_size(src)
         dst.write(protocol.pack_page_size(width, height))
@@ -219,7 +358,8 @@ def relay(src, dst, on_page=None, touch=None):
             left -= len(chunk)
             if touch:
                 touch()
-        blank_pages += blank
+        if blank:
+            blank_pages.append(number)
         if on_page:
             on_page(number, pages)
     protocol.expect_end(src)
@@ -295,16 +435,21 @@ def rebuild_argv(dpi, ocr, language):
     return ["python", "-I", "/app/rebuild.py", str(dpi), "ocr" if ocr else "no-ocr", language]
 
 
-def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeout=300, on_page=None):
+def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeout=300, max_time=None, on_page=None):
     """Turn the document at src_path into a safe PDF written to out_file.
 
+    max_time is in seconds. Without it, time_limit() sets the limit.
     Return an Outcome. Raise SanitizeError on any failure.
     """
     if ocr:
         check_language(language)
     tag = image_tag()
     render = Stage("render", tag, render_argv(kind, dpi))
-    rebuild = Stage("rebuild", tag, rebuild_argv(dpi, ocr, language))
+    try:
+        rebuild = Stage("rebuild", tag, rebuild_argv(dpi, ocr, language))
+    except BaseException:  # Ctrl+C too
+        render.close()
+        raise
     stages = (render, rebuild)
 
     def kill_all():
@@ -318,10 +463,17 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
     def check_failures():
         if failures:
             raise SanitizeError(failures[0])
-        if watchdog.fired:
-            raise SanitizeError(f"Stopped: nothing happened for {timeout} seconds.")
+        if watchdog.reason:
+            raise SanitizeError(watchdog.reason)
 
-    watchdog = Watchdog(timeout, kill_all)
+    watchdog = Watchdog(timeout, max_time or time_limit(1), kill_all)
+
+    def page_done(number, pages):
+        if not max_time:
+            watchdog.max_time = time_limit(pages)
+        if on_page:
+            on_page(number, pages)
+
     feeder = threading.Thread(target=_feed, args=(src_path, render, watchdog, failures, kill_all), daemon=True)
     sink = threading.Thread(target=_sink, args=(rebuild, out_file, watchdog, failures, kill_all), daemon=True)
     feeder.start()
@@ -329,7 +481,7 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
 
     try:
         try:
-            outcome = relay(render.proc.stdout, rebuild.proc.stdin, on_page, watchdog.touch)
+            outcome = relay(render.proc.stdout, rebuild.proc.stdin, page_done, watchdog.touch)
             rebuild.proc.stdin.close()
         except protocol.StreamError as e:
             check_failures()
@@ -359,15 +511,20 @@ def sanitize(src_path, out_file, kind, dpi=150, ocr=True, language="eng", timeou
             raise _failed(render, "The sandbox could not open the document.", render_code)
         if rebuild_code != 0:
             raise _failed(rebuild, "The rebuild step failed.", rebuild_code)
-        if outcome.blank_pages == outcome.pages:
+        if len(outcome.blank_pages) == outcome.pages:
             raise SanitizeError(
                 "Every page came out blank, so the sandbox could not really read this document."
             )
+        # Only MuPDF's own messages: Docker prints warnings about this computer there too.
+        outcome.reader_notes = [line for line in render.stderr_lines() if line.startswith("MuPDF ")]
+        for line in rebuild.stderr_lines():
+            if line.startswith(protocol.NO_TEXT_NOTE):
+                outcome.pages_without_text = line.removeprefix(protocol.NO_TEXT_NOTE)
         return outcome
     finally:
         watchdog.stop()
         for stage in stages:
-            if stage.proc.poll() is None:
+            if not stage.ended():
                 stage.kill()
         feeder.join(timeout=5)
         sink.join(timeout=5)

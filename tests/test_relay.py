@@ -28,12 +28,12 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(outcome.pages, 2)
         self.assertEqual(copied, data)
 
-    def test_white_pages_are_counted(self):
+    def test_white_pages_are_noted(self):
         white = stream(2, [(4, 4), (4, 4)], pixel_bytes=b"\xff" * 48)
-        self.assertEqual(self.relay(white)[0].blank_pages, 2)
+        self.assertEqual(self.relay(white)[0].blank_pages, [1, 2])
         one_dot = b"\xff" * 47 + b"\x00"
         mixed = stream(2, [(4, 4), (4, 4)], pixel_bytes=one_dot)
-        self.assertEqual(self.relay(mixed)[0].blank_pages, 0)
+        self.assertEqual(self.relay(mixed)[0].blank_pages, [])
 
     def test_progress_is_reported_per_page(self):
         seen = []

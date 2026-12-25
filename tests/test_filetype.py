@@ -1,7 +1,9 @@
 """The file-type check: real books pass, disguised programs do not."""
 
 import os
+import struct
 import tempfile
+import tracemalloc
 import unittest
 import zipfile
 
@@ -191,6 +193,51 @@ class FileTypeTest(unittest.TestCase):
     def test_empty_and_unknown_fail(self):
         self.assertFalse(filetype.inspect(self.make("empty.pdf", b"")).ok)
         self.assertFalse(filetype.inspect(self.make("noise.pdf", b"hello world")).ok)
+
+    def test_zip_with_a_huge_list_of_files_fails_without_using_much_memory(self):
+        # The list is read on the host, outside the sandbox's memory limit.
+        entry = struct.pack("<4s6H3I5H2I", b"PK\x01\x02", 20, 20, 0, 0, 0, 33, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0) + b"a"
+        entries = filetype.MAX_ZIP_LIST // len(entry) + 1
+        listing = entry * entries
+        start = b"PK\x03\x04" + b"\0" * 27
+        end64 = struct.pack(
+            "<4sQ2H2I4Q", b"PK\x06\x06", 44, 45, 45, 0, 0, entries, entries, len(listing), len(start)
+        )
+        locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, len(start) + len(listing), 1)
+        end = struct.pack("<4s4H2IH", b"PK\x05\x06", 0, 0, 0xFFFF, 0xFFFF, len(listing), 0xFFFFFFFF, 0)
+        path = self.make("book.epub", start + listing + end64 + locator + end)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        verdict = filetype.inspect(path)
+        self.assertFalse(verdict.ok)
+        self.assertIn("huge list", verdict.what)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 3 * filetype.MAX_ZIP_LIST)
+
+    def test_mimetype_that_unpacks_to_gigabytes_is_not_unpacked(self):
+        # A file under 1 KB once used 800 MB here, on the host.
+        size = 200 * 1024 * 1024
+        for method in (zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2):
+            with self.subTest(method=method):
+                path = os.path.join(self.dir.name, "bomb.epub")
+                with zipfile.ZipFile(path, "w", method) as zf, zf.open("mimetype", "w") as entry:
+                    entry.write(b"application/epub+zip")
+                    for _ in range(size // 2**20):
+                        entry.write(bytes(2**20))
+                with open(path, "rb") as f:
+                    data = f.read()
+                # Make the file claim that the entry is only 20 bytes long.
+                data = data.replace(struct.pack("<I", size + 20), struct.pack("<I", 20))
+                path = self.make("bomb.epub", data)
+                tracemalloc.start()
+                verdict = filetype.inspect(path)
+                peak = tracemalloc.get_traced_memory()[1]
+                tracemalloc.stop()
+                self.assertFalse(verdict.ok)
+                self.assertLess(peak, 5 * 1024 * 1024)
+
+    def test_zip_with_a_few_thousand_files_is_still_read(self):
+        path = self.make_zip("comic.cbz", {f"page{i:05}.jpg": b"" for i in range(5000)})
+        self.assertEqual(filetype.inspect(path).kind, "cbz")
 
     def test_broken_zip_fails(self):
         verdict = filetype.inspect(self.make("book.epub", b"PK\x03\x04" + b"\xff" * 50))

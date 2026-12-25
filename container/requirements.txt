@@ -1,0 +1,8 @@
+# The one Python package in the sandbox, checked against these hashes.
+# It is installed with --no-deps: the libraries it lists are for features this
+# tool never uses, and each would be more code for a bad document to attack.
+# To update: change the version, and copy the two manylinux hashes from
+# https://pypi.org/project/PyMuPDF/#files
+PyMuPDF==2.3 \
+    --hash=sha256:2750f14124e11712b714b13a1c51ed6c501901749179587f460149c0ff3f6e22 \
+    --hash=sha256:5044773c007da38aa8060570145ce93623fcf332fc63cf3dc3484b3d30570d67

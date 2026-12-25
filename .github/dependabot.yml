@@ -1,0 +1,12 @@
+# Opens a pull request when PyMuPDF or the base image has a newer version.
+# Both are pinned, so no update reaches the sandbox without one.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /container
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /container
+    schedule:
+      interval: weekly
